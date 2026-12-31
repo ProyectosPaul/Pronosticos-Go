@@ -1,0 +1,348 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --color-black: #000000;
+    --color-graphite: #1a1a1a;
+    --color-graphite-light: #262626;
+    --color-graphite-border: #333333;
+    --color-white: #ffffff;
+    --color-neon-green: #00ff41;
+    --color-neon-green-dim: #00cc33;
+    --color-gold: #d4af37;
+    --color-gold-light: #e6c262;
+    --color-gold-dark: #b8952c;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--color-black);
+    color: var(--color-white);
+    font-family: "Inter", system-ui, sans-serif;
+  }
+
+  ::selection {
+    background-color: var(--color-neon-green);
+    color: var(--color-black);
+  }
+}
+
+@layer components {
+  .container-pro {
+    @apply max-w-7xl mx-auto px-4 sm:px-6 lg:px-8;
+  }
+
+  .section-title {
+    @apply text-2xl font-bold text-white mb-6 flex items-center gap-2;
+  }
+
+  .badge {
+    @apply inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border uppercase tracking-wider;
+  }
+
+  .badge-alta {
+    @apply badge border-neon-green text-neon-green;
+    background-color: rgba(0, 255, 65, 0.1);
+  }
+  .badge-muy-alta {
+    @apply badge border-neon-green text-neon-green;
+    background-color: rgba(0, 255, 65, 0.2);
+  }
+  .badge-excelente {
+    @apply badge border-gold-light text-gold-light;
+    background-color: rgba(212, 175, 55, 0.1);
+  }
+  .badge-excepcional {
+    @apply badge border-gold text-gold;
+    background-color: rgba(212, 175, 55, 0.2);
+    box-shadow: 0 0 15px rgba(212, 175, 55, 0.35);
+  }
+  .badge-rechazada {
+    @apply badge border-gray-600 text-gray-400;
+    background-color: rgba(51, 51, 51, 0.5);
+  }
+
+  .table-pro {
+    width: 100%;
+    text-align: left;
+    border-collapse: collapse;
+    border: 1px solid var(--color-graphite-border);
+  }
+  .table-pro th {
+    background-color: var(--color-graphite);
+    border: 1px solid var(--color-graphite-border);
+    padding: 0.75rem 1rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #9ca3af;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .table-pro td {
+    border: 1px solid var(--color-graphite-border);
+    padding: 0.75rem 1rem;
+    font-size: 0.875rem;
+    color: #e5e7eb;
+  }
+  .table-pro tr:hover td {
+    background-color: rgba(38, 38, 38, 0.5);
+  }
+
+  .card-stat {
+    background-color: var(--color-graphite);
+    border: 1px solid var(--color-graphite-border);
+    border-radius: 0.5rem;
+    padding: 1.25rem;
+  }
+
+  .input-pro {
+    background-color: var(--color-graphite-light);
+    border: 1px solid var(--color-graphite-border);
+    color: var(--color-white);
+    border-radius: 0.5rem;
+    padding: 0.5rem 1rem;
+    outline: none;
+  }
+  .input-pro:focus {
+    border-color: var(--color-neon-green);
+    box-shadow: 0 0 0 1px var(--color-neon-green);
+  }
+
+  .btn-pro {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.625rem 1.25rem;
+    border-radius: 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    transition: all 0.2s;
+    border: 1px solid transparent;
+    cursor: pointer;
+  }
+  .btn-primary {
+    @apply btn-pro;
+    background-color: var(--color-neon-green);
+    color: var(--color-black);
+  }
+  .btn-primary:hover {
+    background-color: var(--color-neon-green-dim);
+    box-shadow: 0 0 15px rgba(0, 255, 65, 0.35);
+  }
+  .btn-secondary {
+    @apply btn-pro;
+    background-color: var(--color-graphite-light);
+    border-color: var(--color-graphite-border);
+    color: #d1d5db;
+  }
+  .btn-secondary:hover {
+    background-color: var(--color-graphite);
+    border-color: #6b7280;
+    color: var(--color-white);
+  }
+  .btn-gold {
+    @apply btn-pro;
+    background-color: var(--color-gold);
+    color: var(--color-black);
+  }
+  .btn-gold:hover {
+    background-color: var(--color-gold-light);
+    box-shadow: 0 0 15px rgba(212, 175, 55, 0.35);
+  }
+  .btn-pro:disabled,
+  .btn-gold:disabled,
+  .btn-secondary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .btn-gold:disabled:hover {
+    background-color: var(--color-gold);
+    box-shadow: none;
+  }
+}
+
+@layer utilities {
+  .text-neon-green {
+    color: var(--color-neon-green);
+  }
+  .text-gold {
+    color: var(--color-gold);
+  }
+  .text-graphite {
+    color: var(--color-graphite);
+  }
+  .bg-graphite {
+    background-color: var(--color-graphite);
+  }
+  .bg-graphite-light {
+    background-color: var(--color-graphite-light);
+  }
+  .bg-black\/80 {
+    background-color: rgba(0, 0, 0, 0.8);
+  }
+  .bg-black\/40 {
+    background-color: rgba(0, 0, 0, 0.4);
+  }
+  .bg-graphite\/50 {
+    background-color: rgba(26, 26, 26, 0.5);
+  }
+  .bg-neon-green\/10 {
+    background-color: rgba(0, 255, 65, 0.1);
+  }
+  .bg-neon-green\/20 {
+    background-color: rgba(0, 255, 65, 0.2);
+  }
+  .bg-gold\/5 {
+    background-color: rgba(212, 175, 55, 0.05);
+  }
+  .bg-gold\/10 {
+    background-color: rgba(212, 175, 55, 0.1);
+  }
+  .bg-gold\/20 {
+    background-color: rgba(212, 175, 55, 0.2);
+  }
+  .border-gold\/30 {
+    border-color: rgba(212, 175, 55, 0.3);
+  }
+  .border-graphite-border\/30 {
+    border-color: rgba(51, 51, 51, 0.3);
+  }
+  .border-graphite-border\/50 {
+    border-color: rgba(51, 51, 51, 0.5);
+  }
+  .shadow-neon {
+    box-shadow: 0 0 15px rgba(0, 255, 65, 0.35);
+  }
+  .shadow-neon_gold {
+    box-shadow: 0 0 15px rgba(212, 175, 55, 0.35);
+  }
+  .animate-pulse {
+    animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+  .animate-spin {
+    animation: spin 1s linear infinite;
+  }
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ===== Animaciones de entrada y interacción ===== */
+@keyframes pgFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pgGlow {
+  0%,
+  100% {
+    box-shadow: 0 0 8px rgba(0, 255, 65, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 22px rgba(0, 255, 65, 0.55);
+  }
+}
+
+@keyframes pgShimmer {
+  0% {
+    background-position: -400px 0;
+  }
+  100% {
+    background-position: 400px 0;
+  }
+}
+
+.card-stat,
+article.card-stat {
+  animation: pgFadeUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.grid > .card-stat:nth-child(1) { animation-delay: 0.03s; }
+.grid > .card-stat:nth-child(2) { animation-delay: 0.09s; }
+.grid > .card-stat:nth-child(3) { animation-delay: 0.15s; }
+.grid > .card-stat:nth-child(4) { animation-delay: 0.21s; }
+
+article.card-stat {
+  transition:
+    transform 0.25s ease,
+    box-shadow 0.25s ease,
+    border-color 0.25s ease;
+}
+article.card-stat:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6), 0 0 18px rgba(0, 255, 65, 0.18);
+  border-color: rgba(0, 255, 65, 0.45);
+}
+
+.nav-link-active {
+  color: var(--color-neon-green);
+}
+
+.badge {
+  transition: box-shadow 0.25s ease, transform 0.25s ease;
+}
+.badge:hover {
+  transform: scale(1.06);
+  box-shadow: 0 0 12px rgba(0, 255, 65, 0.35);
+}
+
+.btn-pro,
+.btn-gold,
+.btn-secondary,
+.btn-primary {
+  transition: all 0.2s ease;
+}
+.btn-gold:active,
+.btn-secondary:active,
+.btn-primary:active {
+  transform: scale(0.97);
+}
+
+.table-pro tbody tr {
+  animation: pgFadeUp 0.4s ease both;
+}
+.table-pro tbody tr:nth-child(1) { animation-delay: 0.04s; }
+.table-pro tbody tr:nth-child(2) { animation-delay: 0.08s; }
+.table-pro tbody tr:nth-child(3) { animation-delay: 0.12s; }
+.table-pro tbody tr:nth-child(4) { animation-delay: 0.16s; }
+.table-pro tbody tr:nth-child(5) { animation-delay: 0.2s; }
+.table-pro tbody tr:nth-child(6) { animation-delay: 0.24s; }
+.table-pro tbody tr:nth-child(7) { animation-delay: 0.28s; }
+.table-pro tbody tr:nth-child(8) { animation-delay: 0.32s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .card-stat,
+  article.card-stat,
+  .table-pro tbody tr {
+    animation: none !important;
+  }
+  article.card-stat:hover {
+    transform: none;
+  }
+}

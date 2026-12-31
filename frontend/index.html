@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PRONÓSTICOS GO — BY ANGELO & PAUL</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000000'/%3E%3Ctext x='16' y='23' font-size='18' font-family='monospace' font-weight='bold' fill='%2300ff41' text-anchor='middle'%3EG%3C/text%3E%3C/svg%3E"
+    />
+    <meta
+      name="description"
+      content="Análisis inteligente. Probabilidades reales. Pronósticos basados en datos."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Courier+New:wght@400;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      html, body { margin: 0; padding: 0; background: #000000; color: #ffffff; }
+      #root { min-height: 100vh; }
+      .pg-fallback {
+        font-family: Inter, system-ui, -apple-system, sans-serif;
+        background: #000000;
+        color: #ffffff;
+        min-height: 100vh;
+        padding: 32px 20px;
+        box-sizing: border-box;
+      }
+      .pg-fallback h1 { font-size: 30px; font-weight: 900; margin: 0 0 4px; letter-spacing: -0.5px; }
+      .pg-fallback h1 span { color: #00ff41; }
+      .pg-fallback h2 { font-size: 17px; font-weight: 700; color: #d4af37; margin: 0 0 10px; }
+      .pg-fallback p { font-size: 12px; color: #9ca3af; font-family: "Courier New", monospace; margin: 0 0 22px; }
+      .pg-notice { border: 1px solid #333; background: #1a1a1a; padding: 12px 14px; font-size: 12px; color: #facc15; margin-bottom: 22px; }
+      .pg-card { border: 1px solid #262626; background: #1a1a1a; padding: 18px; margin-bottom: 14px; border-left: 4px solid #00ff41; }
+      .pg-card h3 { font-size: 13px; font-weight: 700; margin: 0 0 8px; color: #fff; text-transform: uppercase; letter-spacing: 0.5px; }
+      .pg-card .pg-sub { font-size: 11px; color: #6b7280; font-family: "Courier New", monospace; margin-bottom: 12px; }
+      .pg-row { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; padding: 6px 0; border-top: 1px solid #262626; }
+      .pg-row span:first-child { color: #9ca3af; }
+      .pg-val { font-family: "Courier New", monospace; color: #00ff41; font-weight: 700; }
+      .pg-gold { color: #d4af37; font-weight: 700; }
+      .pg-loader { text-align: center; padding: 40px 0; color: #00ff41; font-family: "Courier New", monospace; font-size: 12px; }
+      .pg-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #00ff41; margin-right: 8px; animation: pgPulse 1.2s infinite; }
+      @keyframes pgPulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.3; transform: scale(0.7); } }
+      @keyframes pgFadeIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+      .pg-card { animation: pgFadeIn 0.4s ease-out both; }
+      .pg-card:nth-child(2) { animation-delay: 0.06s; }
+      .pg-card:nth-child(3) { animation-delay: 0.12s; }
+      .pg-card:nth-child(4) { animation-delay: 0.18s; }
+      .pg-card:nth-child(5) { animation-delay: 0.24s; }
+    </style>
+  </head>
+  <body class="bg-black text-white selection:bg-neon-green selection:text-black">
+    <div id="root">
+      <!-- Contenido de respaldo: visible aunque falle JavaScript -->
+      <div class="pg-fallback">
+        <div class="pg-notice">▲ MODO DEMOSTRACIÓN — Los partidos, cuotas y probabilidades son ejemplos ilustrativos.</div>
+        <h1>PRONÓSTICOS<span> GO</span></h1>
+        <h2>BY ANGELO &amp; PAUL</h2>
+        <p>ANÁLISIS INTELIGENTE. PROBABILIDADES REALES. PRONÓSTICOS BASADOS EN DATOS.</p>
+
+        <div class="pg-loader"><span class="pg-dot"></span>Cargando plataforma…</div>
+
+        <div class="pg-card">
+          <h3>A. Mejores pronósticos del día</h3>
+          <div class="pg-sub">Selecciones con mayor valor esperado del día</div>
+          <div class="pg-row"><span>Umbral mínimo de probabilidad</span><span class="pg-val">80%</span></div>
+          <div class="pg-row"><span>Objetivo de precisión validado</span><span class="pg-val">90%</span></div>
+          <div class="pg-row"><span>Casa de apuestas prioritaria</span><span class="pg-gold">BET593</span></div>
+        </div>
+
+        <div class="pg-card">
+          <h3>B. Pronósticos con 90% o más</h3>
+          <div class="pg-sub">Probabilidad estimada ≥ 90% — confianza excelente</div>
+          <div class="pg-row"><span>Modelos utilizados</span><span class="pg-val">Poisson · Dixon-Coles · Regresión logística</span></div>
+          <div class="pg-row"><span>Métricas de validación</span><span class="pg-val">Brier Score · Log Loss · ROI</span></div>
+        </div>
+
+        <div class="pg-card">
+          <h3>Plataforma en carga</h3>
+          <div class="pg-sub">Si este mensaje permanece, recarga la página (F5).</div>
+          <div class="pg-row"><span>Frontend</span><span class="pg-val">React + Vite + Tailwind</span></div>
+          <div class="pg-row"><span>Backend</span><span class="pg-val">Node.js + Express</span></div>
+        </div>
+      </div>
+    </div>
+    <noscript>
+      <div style="padding:24px;font-family:sans-serif;color:#fff;background:#000">
+        <h2 style="color:#00ff41">JavaScript está deshabilitado</h2>
+        <p>Habilita JavaScript en tu navegador para ver los pronósticos en tiempo real.</p>
+      </div>
+    </noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

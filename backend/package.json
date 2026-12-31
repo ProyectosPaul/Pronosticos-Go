@@ -1,0 +1,40 @@
+{
+  "name": "pronosticos-go-backend",
+  "version": "1.0.0",
+  "description": "PRONÓSTICOS GO — BY ANGELO & PAUL — Backend API",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node src/server.js",
+    "migrate": "node -r dotenv/config scripts/migrate.js",
+    "seed": "node -r dotenv/config scripts/seed.js",
+    "test:sync": "node -r dotenv/config scripts/test_sync.js",
+    "migrate:locker": "psql -d $PG_DATABASE -U $PG_USER -h $PG_HOST -p $PG_PORT -f scripts/migrate_locker_room.sql"
+  },
+  "dependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "axios": "^1.6.2",
+    "bcrypt": "^5.1.1",
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.6",
+    "cors": "^2.8.5",
+    "dotenv": "^16.3.1",
+    "express": "^4.18.2",
+    "express-rate-limit": "^8.7.6",
+    "express-validator": "^7.0.1",
+    "helmet": "^7.1.0",
+    "joi": "^17.11.0",
+    "jsonwebtoken": "^9.0.3",
+    "morgan": "^1.10.0",
+    "node-cron": "^3.0.3",
+    "pg": "^8.11.3",
+    "redis": "^4.6.13",
+    "socket.io": "^4.8.4",
+    "telegraf": "^4.16.3",
+    "uuid": "^9.0.1",
+    "web-push": "^4.0.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
