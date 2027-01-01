@@ -1,7 +1,7 @@
 node_modules/
 .env
 .env.local
-dist/
+# dist/  # Commented to force Railway deployment of pre-built frontend
 build/
 *.log
 .DS_Store

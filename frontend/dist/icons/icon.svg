@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#000000;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#1a1a1a;stop-opacity:1" />
+    </linearGradient>
+    <linearGradient id="greenGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#00ff41;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#00cc33;stop-opacity:1" />
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#d4af37;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#b8952c;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  
+  <!-- Fondo redondeado -->
+  <rect x="16" y="16" width="480" height="480" rx="80" ry="80" fill="url(#bgGrad)" stroke="url(#greenGrad)" stroke-width="4"/>
+  
+  <!-- Icono principal: gráfico de barras con flecha ascendente -->
+  <g transform="translate(120, 140)">
+    <!-- Barras de gráfico -->
+    <rect x="40" y="180" width="50" height="60" rx="4" fill="url(#greenGrad)" opacity="0.8"/>
+    <rect x="110" y="140" width="50" height="100" rx="4" fill="url(#greenGrad)"/>
+    <rect x="180" y="200" width="50" height="40" rx="4" fill="url(#greenGrad)" opacity="0.6"/>
+    <rect x="250" y="100" width="50" height="140" rx="4" fill="url(#goldGrad)"/>
+    <rect x="320" y="160" width="50" height="80" rx="4" fill="url(#greenGrad)" opacity="0.7"/>
+    
+    <!-- Flecha ascendente dorada -->
+    <path d="M 275 90 L 300 60 L 325 90 M 300 60 L 300 140" 
+          stroke="url(#goldGrad)" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <polygon points="285,75 300,60 315,75" fill="url(#goldGrad)"/>
+  </g>
+  
+  <!-- Texto "GO" -->
+  <text x="256" y="380" text-anchor="middle" font-family="system-ui, sans-serif" font-size="72" font-weight="800" fill="url(#greenGrad)">GO</text>
+  
+  <!-- Subtexto pequeño -->
+  <text x="256" y="430" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" font-weight="500" fill="#666">PRONÓSTICOS</text>
+</svg>
