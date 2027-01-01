@@ -401,7 +401,7 @@ async function syncOddsAndForecastsFromBSD() {
           ];
 
           for (const o of oddsMap) {
-            if (!o.value) continue;
+            if (!o.value || o.value === null) continue;
             const decimalOdds = parseFloat(o.value);
             if (isNaN(decimalOdds) || decimalOdds <= 1) continue;
 
