@@ -21,7 +21,7 @@ interface Bet593ActionsProps {
   }) => void;
 }
 
-export default function Bet593Actions({ prediction, onStakeChange }: Bet593ActionsProps) {
+export default function Bet593Actions({ prediction, onStakeChange, onLogBet }: Bet593ActionsProps) {
   const [stake, setStake] = useState(10);
   const [bankroll, setBankroll] = useState(100);
   const [copied, setCopied] = useState(false);
