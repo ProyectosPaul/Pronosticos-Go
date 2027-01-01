@@ -419,7 +419,13 @@ async function syncOddsAndForecastsFromBSD() {
           }
         }
       } catch (e) {
-        console.error(`[SYNC BSD Odds] Event ${bsdEvent.id}:`, e.message);
+        // 422 = odds no disponibles aún para este evento (ej. >1 día de antelación)
+        if (e.response?.status === 422) {
+          console.log(`[SYNC BSD Odds] Event ${bsdEvent.id}: cuotas no disponibles aún (422)`);
+        } else {
+          console.error(`[SYNC BSD Odds] Event ${bsdEvent.id}:`, e.message);
+          errors.push({ event: `${bsdEvent.home_team} vs ${bsdEvent.away_team}`, error: e.message });
+        }
       }
 
       await sleep(700);
