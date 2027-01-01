@@ -1,0 +1,15 @@
+# Root nixpacks.toml for monorepo
+# This won't be used directly since services have their own root directories
+# But we define it for reference
+
+[phases.setup]
+nixPkgs = ["nodejs-18_x"]
+
+[phases.install]
+cmds = ["npm ci"]
+
+[phases.build]
+cmds = ["npm run build"]
+
+[start]
+cmd = "npm start"
