@@ -3,7 +3,7 @@
  * Validates ADMIN_API_KEY header for protected admin routes
  */
 
-const { rateLimit: rateLimitFunction } = require('express-rate-limit');
+const { rateLimit: rateLimitFunction, ipKeyGenerator } = require('express-rate-limit');
 
 // Admin API key from environment
 const ADMIN_API_KEY = process.env.ADMIN_API_KEY || process.env.SECRET_KEY || 'dev-admin-key-change-me';
@@ -44,11 +44,8 @@ const adminRateLimit = process.env.NODE_ENV === 'production'
       legacyHeaders: false,
       keyGenerator: (req) => {
         const apiKey = req.headers['x-admin-key'] || 'anonymous';
-        // Handle IPv6 mapped IPv4 (::ffff:127.0.0.1) and normalize
-        let ip = req.ip || req.socket?.remoteAddress || 'unknown';
-        if (ip.includes('::ffff:')) {
-          ip = ip.replace('::ffff:', '');
-        }
+        // Use the official helper to handle IPv6 correctly
+        const ip = ipKeyGenerator(req.ip || req.socket?.remoteAddress || 'unknown');
         return `${apiKey}-${ip}`;
       },
       skip: (req) => req.method === 'GET',
