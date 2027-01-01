@@ -1,9 +1,16 @@
 import axios from "axios";
 
-const API_BASE = import.meta.env.VITE_API_URL || "/api";
+// Runtime API base resolution - checks window.__API_BASE__ first (injected at runtime),
+// then falls back to build-time VITE_API_URL, then /api for same-origin proxy
+const getApiBase = () => {
+  if (typeof window !== "undefined" && window.__API_BASE__) {
+    return window.__API_BASE__;
+  }
+  return import.meta.env.VITE_API_URL || "/api";
+};
 
 const api = axios.create({
-  baseURL: API_BASE,
+  baseURL: getApiBase(),
   headers: {
     "Content-Type": "application/json",
   },
