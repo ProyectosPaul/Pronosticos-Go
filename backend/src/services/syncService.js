@@ -368,14 +368,17 @@ async function syncOddsAndForecastsFromBSD() {
   for (const bsdEvent of bsdEvents) {
     try {
       // Buscar evento local correspondiente por external_source_id o nombres (fuzzy match)
+      const eventDate = new Date(bsdEvent.event_date);
+      const dateFrom = new Date(eventDate.getTime() - 2 * 3600000).toISOString();
+      const dateTo = new Date(eventDate.getTime() + 2 * 3600000).toISOString();
       const localRes = await query(
         `SELECT e.id, hp.name as home_name, ap.name as away_name FROM events e
          JOIN participants hp ON hp.id = e.home_participant_id
          JOIN participants ap ON ap.id = e.away_participant_id
          WHERE e.external_source_id = $1
-            OR e.scheduled_at BETWEEN $2 - INTERVAL '2 hours' AND $2 + INTERVAL '2 hours'
+            OR (e.scheduled_at BETWEEN $2 AND $3)
          LIMIT 10`,
-        [`bsd_${bsdEvent.id}`, bsdEvent.event_date]
+        [`bsd_${bsdEvent.id}`, dateFrom, dateTo]
       );
 
       // Fuzzy match por nombres de equipos
