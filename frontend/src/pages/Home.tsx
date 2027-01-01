@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { Trophy, Shield, Clock, CreditCard, AlertTriangle, Loader2, Filter, Zap, Target, RefreshCw, Eye, ChevronDown, Settings } from "lucide-react";
 import { predictionsApi } from "../services/api";
 import { Prediction } from "../services/api";
+import { bankrollApi } from "../services/api";
+import { useCallback } from "react";
 import PredictionCard from "../components/PredictionCard";
 import { ConfidenceBadge, ProbabilityChip, EVChip } from "../components/ConfidenceBadge";
 import StatCard from "../components/StatCard";
@@ -53,6 +55,39 @@ export default function Home() {
     }, 30000);
     return () => clearInterval(interval);
   }, [autoRefresh]);
+
+  // Handler para registrar apuesta en bankroll
+  const handleLogBet = useCallback(async (betData: {
+    event_id: string;
+    prediction_id: string;
+    market: string;
+    selection: string;
+    odds: number;
+    probability: number;
+    kelly_fraction: number;
+    kelly_stake: number;
+    home_team: string;
+    away_team: string;
+    competition: string;
+    scheduled_at: string;
+  }) => {
+    try {
+      await bankrollApi.bet({
+        prediction_id: betData.prediction_id,
+        event_id: betData.event_id,
+        market: betData.market,
+        selection: betData.selection,
+        odds: betData.odds,
+        probability: betData.probability,
+        stake_amount: betData.kelly_stake,
+        kelly_fraction: betData.kelly_fraction,
+        notes: `Pronóstico: ${betData.home_team} vs ${betData.away_team}`,
+        source: betData.competition,
+      });
+    } catch (e) {
+      console.error("Error registrando apuesta:", e);
+    }
+  }, []);
 
   const loadData = async (showLoader = true) => {
     if (showLoader) setLoading(true);
@@ -489,7 +524,7 @@ export default function Home() {
                             </div>
                           </summary>
                           <div className="mt-2 animate-pulse">
-                            <Bet593Actions prediction={pred} />
+                            <Bet593Actions prediction={pred} onLogBet={handleLogBet} />
                           </div>
                         </details>
                       )}

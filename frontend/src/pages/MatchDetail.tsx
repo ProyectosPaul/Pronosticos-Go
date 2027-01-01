@@ -10,7 +10,44 @@ import Bet593Actions from "../components/Bet593Actions";
 import LockerRoomPanel from "../components/LockerRoomPanel";
 import SharpMoneyIndicator from "../components/SharpMoneyIndicator";
 
+import { bankrollApi } from "../services/api";
+import { useCallback } from "react";
+
 export default function MatchDetail() {
+  const [showBet593Actions, setShowBet593Actions] = useState(false);
+
+  // Handler para registrar apuesta en bankroll
+  const handleLogBet = useCallback(async (betData: {
+    event_id: string;
+    prediction_id: string;
+    market: string;
+    selection: string;
+    odds: number;
+    probability: number;
+    kelly_fraction: number;
+    kelly_stake: number;
+    home_team: string;
+    away_team: string;
+    competition: string;
+    scheduled_at: string;
+  }) => {
+    try {
+      await bankrollApi.bet({
+        prediction_id: betData.prediction_id,
+        event_id: betData.event_id,
+        market: betData.market,
+        selection: betData.selection,
+        odds: betData.odds,
+        probability: betData.probability,
+        stake_amount: betData.kelly_stake,
+        kelly_fraction: betData.kelly_fraction,
+        notes: `Pronóstico: ${betData.home_team} vs ${betData.away_team}`,
+        source: betData.competition,
+      });
+    } catch (e) {
+      console.error("Error registrando apuesta:", e);
+    }
+  }, []);
   const { id } = useParams();
   const navigate = useNavigate();
   const [prediction, setPrediction] = useState<Prediction | null>(null);
@@ -20,7 +57,6 @@ export default function MatchDetail() {
   const [loading, setLoading] = useState(true);
   const [comparison, setComparison] = useState<any>(null);
   const [lockerContext, setLockerContext] = useState<any>(null);
-  const [showBet593Actions, setShowBet593Actions] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -196,7 +232,7 @@ export default function MatchDetail() {
             </summary>
             {showBet593Actions && (
               <div className="mt-4 animate-pulse">
-                <Bet593Actions prediction={prediction} />
+                <Bet593Actions prediction={prediction} onLogBet={handleLogBet} />
               </div>
             )}
           </details>
