@@ -11,7 +11,7 @@ FROM node:18-alpine
 WORKDIR /app
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/server.cjs ./
+COPY --from=builder /app/start.cjs ./
 COPY --from=builder /app/package*.json ./
 EXPOSE 3000
-CMD ["node", "server.cjs"]
+CMD ["node", "start.cjs"]
