@@ -145,6 +145,24 @@ async function getOrCreateParticipant(sportId, name, country = null) {
 // ============================================================================
 // 1. SINCRONIZACIÓN DE EVENTOS (Football-Data.org)
 // ============================================================================
+// Helper: reintenta con backoff ante rate limit (HTTP 429)
+async function fetchWithRateLimitRetry(fn, maxRetries = 3) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      const status = e.response?.status;
+      if (status === 429 && attempt < maxRetries) {
+        const waitMs = 8000 * (attempt + 1);
+        console.warn(`[SYNC] Rate limit 429, reintentando en ${waitMs}ms...`);
+        await sleep(waitMs);
+        continue;
+      }
+      throw e;
+    }
+  }
+}
+
 async function syncEventsFromFootballData() {
   if (!FOOTBALL_DATA_KEY) {
     return { synced: 0, error: "FOOTBALL_DATA_API_KEY no configurada" };
@@ -164,6 +182,9 @@ async function syncEventsFromFootballData() {
       .filter(c => Object.keys(BET593_LEAGUES).includes(c.code) || Object.values(LEAGUE_NAMES).includes(c.name))
       .slice(0, 15); // Limitar para no agotar quota
 
+    // Football-Data free tier: 10 req/min. Espera inicial tras /competitions.
+    await sleep(7000);
+
     for (const comp of targetCompetitions) {
       try {
         const compId = await getOrCreateCompetition(sportId, comp.name, comp.area?.name || "International");
@@ -172,10 +193,12 @@ async function syncEventsFromFootballData() {
         const dateFrom = new Date().toISOString().split("T")[0];
         const dateTo = new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0];
 
-        const matchesRes = await axios.get(`${FOOTBALL_DATA_BASE}/competitions/${comp.code}/matches`, {
-          headers: { "X-Auth-Token": FOOTBALL_DATA_KEY },
-          params: { status: "SCHEDULED", dateFrom, dateTo }
-        });
+        const matchesRes = await fetchWithRateLimitRetry(() =>
+          axios.get(`${FOOTBALL_DATA_BASE}/competitions/${comp.code}/matches`, {
+            headers: { "X-Auth-Token": FOOTBALL_DATA_KEY },
+            params: { status: "SCHEDULED", dateFrom, dateTo }
+          })
+        );
 
         for (const match of matchesRes.data.matches) {
           await upsertEventFromFootballData(match, compId, sportId);
@@ -187,6 +210,7 @@ async function syncEventsFromFootballData() {
       } catch (e) {
         errors.push({ competition: comp.name, error: e.message });
         console.error(`[SYNC] Error en competición ${comp.name}:`, e.message);
+        await sleep(7000);
       }
     }
   } catch (e) {
