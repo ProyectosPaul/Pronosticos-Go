@@ -7,12 +7,12 @@ const { query } = require("../config/database");
 
 // Configuración del motor
 const COMBO_CONFIG = {
-  MIN_PROB_PER_LEG: 75,        // Probabilidad mínima por selección
-  MIN_COMBO_ODDS: 2.5,         // Cuota mínima de la combinada
-  MAX_COMBO_ODDS: 15.0,        // Cuota máxima de la combinada
+  MIN_PROB_PER_LEG: 85,        // Probabilidad mínima por selección (más estricto)
+  MIN_COMBO_ODDS: 2.0,         // Cuota mínima de la combinada
+  MAX_COMBO_ODDS: 8.0,         // Cuota máxima de la combinada (menos riesgo)
   MIN_LEGS: 2,                 // Mínimo de partidos
-  MAX_LEGS: 4,                 // Máximo de partidos
-  MIN_EDGE: 0.12,              // Edge mínimo (12% como decimal)
+  MAX_LEGS: 3,                 // Máximo de partidos (3 max para mejor prob)
+  MIN_EDGE: 0.10,              // Edge mínimo (10% como decimal)
   KELLY_FRACTION: 0.25,        // Fracción de Kelly (25% = conservador)
   EXCLUDE_HIGH_VARIANCE: true, // Excluir derbies/rivalidades
   REQUIRE_CONFIRMED_LINEUP: false, // Requerir alineación confirmada (opcional)
@@ -286,9 +286,9 @@ function calculateKellyStake(odds, probability) {
 // OBTENER NIVEL DE RIESGO
 // ============================================================================
 function getRiskLevel(odds, probability) {
-  if (odds <= 3.0 && probability >= 50) return "bajo";
-  if (odds <= 5.0 && probability >= 35) return "medio";
-  if (odds <= 8.0 && probability >= 25) return "alto";
+  if (probability >= 60) return "bajo";
+  if (probability >= 45) return "medio";
+  if (probability >= 30) return "alto";
   return "muy_alto";
 }
 
