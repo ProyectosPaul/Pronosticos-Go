@@ -350,10 +350,11 @@ async function syncOddsAndForecastsFromBSD() {
   try {
     const res = await axios.get(`${BSD_BASE}/events/`, {
       headers,
-      params: { date_from: dateFrom, date_to: dateTo, status: "scheduled", limit: 200 },
+      params: { date_from: dateFrom, date_to: dateTo, status: "notstarted", limit: 200 },
       timeout: 15000
     });
     bsdEvents = res.data.results || [];
+    console.log(`[SYNC BSD] Obtenidos ${bsdEvents.length} eventos de BSD (${dateFrom} a ${dateTo})`);
   } catch (e) {
     console.error("[SYNC BSD] Error listando eventos:", e.message);
     return { synced: 0, error: e.message };
