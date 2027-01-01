@@ -64,8 +64,12 @@ app.get("/health", async (req, res) => {
     dbStatus = "error";
   }
   try {
-    await (global.redisReady || Promise.resolve()).then(() => "ok");
-    redisStatus = "connected";
+    const { redisClient } = require("./config/database");
+    if (redisClient.isReady) {
+      redisStatus = "connected";
+    } else {
+      redisStatus = "disconnected";
+    }
   } catch (e) {
     redisStatus = "error";
   }
