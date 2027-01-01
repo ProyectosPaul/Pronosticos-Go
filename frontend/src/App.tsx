@@ -242,7 +242,7 @@ function AppContent() {
             <span>Análisis inteligente. Probabilidades reales.</span>
             <span>Pronósticos basados en datos.</span>
           </div>
-          <div>Modo demostración — datos ilustrativos</div>
+          <div>Sistema activo — Datos en tiempo real</div>
         </div>
       </footer>
 

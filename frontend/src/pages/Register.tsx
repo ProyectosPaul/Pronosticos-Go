@@ -432,10 +432,10 @@ export default function Register() {
           <p>¿Ya tienes cuenta? <Link to={`/login?redirect=${encodeURIComponent(redirect)}`} className="text-gold hover:text-gold/70 font-bold">Inicia sesión</Link></p>
         </div>
 
-        {/* Demo notice */}
-        <div className="mt-6 p-3 bg-gold/5 border border-gold/20 rounded text-center text-xs text-gold/80">
-          <AlertTriangle size={14} className="inline-block mr-1" />
-          Modo demostración — Datos ilustrativos. No se realizan apuestas reales.
+        {/* System status */}
+        <div className="mt-6 p-3 bg-green-500/5 border border-green-500/20 rounded text-center text-xs text-green-400">
+          <CheckCircle size={14} className="inline-block mr-1" />
+          Sistema activo — Predicciones con datos reales
         </div>
       </div>
     </div>

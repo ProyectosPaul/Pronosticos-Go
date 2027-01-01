@@ -218,10 +218,10 @@ export default function Login() {
           <p className="mt-2">Plan Free: 100 apuestas/mes · <Link to="/pricing" className="text-gold hover:text-gold/70">Upgrade a Premium</Link></p>
         </div>
 
-        {/* Demo notice */}
-        <div className="mt-6 p-3 bg-gold/5 border border-gold/20 rounded text-center text-xs text-gold/80">
+        {/* System status */}
+        <div className="mt-6 p-3 bg-green-500/5 border border-green-500/20 rounded text-center text-xs text-green-400">
           <CheckCircle size={14} className="inline-block mr-1" />
-          Modo demostración — Datos ilustrativos
+          Sistema activo — Datos en tiempo real
         </div>
       </div>
     </div>
