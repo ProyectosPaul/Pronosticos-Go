@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { TrendingUp, BarChart3, Target, Award, Calendar, Filter, RefreshCw, Trophy, Users } from "lucide-react";
-import { performanceApi } from "../services/api";
+import { performanceApi, trackingApi } from "../services/api";
 import ROIChart from "../components/charts/ROIChart";
 import HitRateChart from "../components/charts/HitRateChart";
 import CalibrationChart from "../components/charts/CalibrationChart";
@@ -67,6 +67,18 @@ export default function Dashboard() {
     queryKey: ["performance", "drift"],
     queryFn: () => performanceApi.modelDrift({ range: "30d" }),
     staleTime: 300_000,
+    retry: 1,
+  });
+
+  // Query de hit-tracking en tiempo real
+  const {
+    data: tracking,
+    isLoading: isLoadingTracking,
+  } = useQuery({
+    queryKey: ["tracking", "stats", range],
+    queryFn: () => trackingApi.getStats(range === "all" ? 365 : parseInt(range) || 30),
+    staleTime: 30_000, // 30 segundos — tiempo real
+    refetchInterval: 60_000, // refresca cada minuto
     retry: 1,
   });
 
@@ -193,6 +205,129 @@ export default function Dashboard() {
           color={stats.brierScore < 0.25 ? "green" : stats.brierScore < 0.35 ? "gold" : "coral"}
         />
       </div>
+
+      {/* Hit-Tracking en Tiempo Real */}
+      {!isLoadingTracking && tracking && tracking.total > 0 && (
+        <div className="card-stat border-neon-green/30">
+          <h3 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
+            <Trophy className="w-5 h-5 text-gold" />
+            Hit-Tracking en Tiempo Real
+            <span className="ml-auto text-xs font-mono text-gray-500">
+              últimos {tracking.days} días
+            </span>
+          </h3>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 mb-4">
+            <div className="bg-graphite_light rounded-lg p-3">
+              <div className="text-xs text-gray-500 uppercase tracking-wider">Efectividad</div>
+              <div className={`text-2xl font-bold ${Number(tracking.hit_rate) >= 80 ? "text-neon-green" : Number(tracking.hit_rate) >= 65 ? "text-gold" : "text-coral"}`}>
+                {tracking.hit_rate ?? 0}%
+              </div>
+              <div className="text-xs text-gray-500">{tracking.correct}G / {tracking.incorrect}P</div>
+            </div>
+
+            <div className="bg-graphite_light rounded-lg p-3">
+              <div className="text-xs text-gray-500 uppercase tracking-wider">Beneficio</div>
+              <div className={`text-2xl font-bold ${Number(tracking.total_profit) >= 0 ? "text-neon-green" : "text-coral"}`}>
+                {Number(tracking.total_profit) >= 0 ? "+" : ""}{tracking.total_profit}
+              </div>
+              <div className="text-xs text-gray-500">unidades</div>
+            </div>
+
+            <div className="bg-graphite_light rounded-lg p-3">
+              <div className="text-xs text-gray-500 uppercase tracking-wider">ROI</div>
+              <div className={`text-2xl font-bold ${Number(tracking.avg_roi) >= 0 ? "text-neon-green" : "text-coral"}`}>
+                {(Number(tracking.avg_roi) * 100).toFixed(1)}%
+              </div>
+              <div className="text-xs text-gray-500">promedio</div>
+            </div>
+
+            <div className="bg-graphite_light rounded-lg p-3">
+              <div className="text-xs text-gray-500 uppercase tracking-wider">Racha actual</div>
+              <div className={`text-2xl font-bold ${tracking.current_streak_type === "win" ? "text-neon-green" : "text-coral"}`}>
+                {tracking.current_streak_type === "win" ? "🔥" : "❄️"} {tracking.current_streak}
+              </div>
+              <div className="text-xs text-gray-500">
+                {tracking.current_streak_type === "win" ? "ganadoras" : "perdedoras"}
+              </div>
+            </div>
+
+            <div className="bg-graphite_light rounded-lg p-3">
+              <div className="text-xs text-gray-500 uppercase tracking-wider">Mejor racha</div>
+              <div className="text-2xl font-bold text-gold">🏆 {tracking.best_streak}</div>
+              <div className="text-xs text-gray-500">ganadoras seguidas</div>
+            </div>
+
+            <div className="bg-graphite_light rounded-lg p-3">
+              <div className="text-xs text-gray-500 uppercase tracking-wider">Total</div>
+              <div className="text-2xl font-bold text-white">{tracking.total}</div>
+              <div className="text-xs text-gray-500">evaluadas</div>
+            </div>
+          </div>
+
+          {/* Desglose por liga */}
+          {tracking.by_league?.length > 0 && (
+            <div className="mb-4">
+              <div className="text-xs text-gray-500 uppercase tracking-wider mb-2">Por liga</div>
+              <div className="flex flex-wrap gap-2">
+                {tracking.by_league.slice(0, 8).map((l) => (
+                  <div key={l.league} className="bg-graphite_light rounded px-2 py-1 text-xs">
+                    <span className="text-gray-400">{l.league}</span>{" "}
+                    <span className={Number(l.hit_rate) >= 80 ? "text-neon-green" : Number(l.hit_rate) >= 65 ? "text-gold" : "text-coral"}>
+                      {l.hit_rate}%
+                    </span>{" "}
+                    <span className="text-gray-600">({l.total})</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Desglose por mercado */}
+          {tracking.by_market?.length > 0 && (
+            <div>
+              <div className="text-xs text-gray-500 uppercase tracking-wider mb-2">Por mercado</div>
+              <div className="flex flex-wrap gap-2">
+                {tracking.by_market.map((m) => (
+                  <div key={m.market} className="bg-graphite_light rounded px-2 py-1 text-xs">
+                    <span className="text-gray-400">{m.market}</span>{" "}
+                    <span className={Number(m.hit_rate) >= 80 ? "text-neon-green" : Number(m.hit_rate) >= 65 ? "text-gold" : "text-coral"}>
+                      {m.hit_rate}%
+                    </span>{" "}
+                    <span className="text-gray-600">({m.total})</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Últimos resultados */}
+          {tracking.recent?.length > 0 && (
+            <div className="mt-4 pt-4 border-t border-graphite_border">
+              <div className="text-xs text-gray-500 uppercase tracking-wider mb-2">Últimos resultados</div>
+              <div className="space-y-1 max-h-48 overflow-y-auto">
+                {tracking.recent.slice(0, 8).map((r, i) => (
+                  <div key={i} className="flex items-center justify-between text-xs py-1 border-b border-graphite_border/50">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span>{r.is_correct ? "✅" : "❌"}</span>
+                      <span className="text-gray-300 truncate">{r.home_team} vs {r.away_team}</span>
+                      {r.home_score !== null && (
+                        <span className="text-gray-500 font-mono">{r.home_score}-{r.away_score}</span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="text-gray-500">{r.market}</span>
+                      <span className={Number(r.profit) >= 0 ? "text-neon-green" : "text-coral"}>
+                        {Number(r.profit) >= 0 ? "+" : ""}{r.profit}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

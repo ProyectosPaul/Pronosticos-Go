@@ -956,4 +956,64 @@ export const combosApi = {
     api.get<any>(`/combos/${id}`).then((r) => r.data),
 };
 
+// ========================================================================
+// TRACKING API — Efectividad en tiempo real
+// ========================================================================
+
+export interface TrackingStats {
+  total: number;
+  correct: number;
+  incorrect: number;
+  hit_rate: number | string | null;
+  total_profit: number | string;
+  avg_roi: number | string;
+  avg_brier: number | string | null;
+  current_streak: number;
+  current_streak_type: "win" | "lose" | "none";
+  best_streak: number;
+  worst_streak: number;
+  days: number;
+  by_league: Array<{ league: string; total: number; correct: number; hit_rate: number; profit: number | string }>;
+  by_market: Array<{ market: string; total: number; correct: number; hit_rate: number; profit: number | string }>;
+  recent: Array<RecentEvaluation>;
+}
+
+export interface RecentEvaluation {
+  prediction_id: string;
+  is_correct: boolean;
+  profit: number | string;
+  roi: number | string;
+  evaluated_at: string;
+  market: string;
+  selection: string;
+  estimated_probability: number | string;
+  bet593_odds: number | string;
+  competition: string;
+  home_team: string;
+  away_team: string;
+  home_score: number | null;
+  away_score: number | null;
+}
+
+export interface PublishedSummary {
+  finished: number;
+  hit: number;
+  miss: number;
+  pending: number;
+  hit_rate: string | null;
+}
+
+export const trackingApi = {
+  getStats: (days = 30) =>
+    api.get<TrackingStats>("/tracking/stats", { params: { days } }).then((r) => r.data),
+  getSummary: () =>
+    api.get<PublishedSummary>("/tracking/summary").then((r) => r.data),
+  getStreak: () =>
+    api.get<{ current_streak: number; current_streak_type: string; best_streak: number; worst_streak: number }>("/tracking/streak").then((r) => r.data),
+  getRecent: (limit = 15) =>
+    api.get<{ total: number; data: RecentEvaluation[] }>("/tracking/recent", { params: { limit } }).then((r) => r.data),
+  evaluate: () =>
+    api.post<{ status: string; evaluated: number; correct: number; incorrect: number; hit_rate?: string }>("/tracking/evaluate").then((r) => r.data),
+};
+
 export default api;
