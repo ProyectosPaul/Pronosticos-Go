@@ -1351,6 +1351,32 @@ function startScheduledJobs() {
     console.log("[CRON] Resultados:", result);
   });
 
+  // Cada 15 minutos: evaluar predicciones terminadas (hit-tracking tiempo real)
+  cron.schedule("*/15 * * * *", async () => {
+    try {
+      const trackingService = require("./trackingService");
+      const result = await trackingService.evaluateFinishedPredictions();
+      if (result.evaluated > 0) {
+        console.log("[CRON] Hit-tracking:", result);
+      }
+    } catch (e) {
+      console.error("[CRON] Error hit-tracking:", e.message);
+    }
+  });
+
+  // Cada hora: re-evaluar combinadas (además del diario 06:30)
+  cron.schedule("45 * * * *", async () => {
+    try {
+      const comboService = require("./comboService");
+      const result = await comboService.evaluateComboResults();
+      if (result.evaluated > 0) {
+        console.log("[CRON] Combinadas re-evaluadas:", result);
+      }
+    } catch (e) {
+      console.error("[CRON] Error evaluando combinadas:", e.message);
+    }
+  });
+
   console.log("[CRON] ✅ Todos los jobs programados iniciados");
   console.log("[CRON] - Cuotas BET593 (The Odds API): cada 30 min");
   console.log("[CRON] - Odds + Forecasts BSD: cada 15 min (SIN LÍMITE)");
