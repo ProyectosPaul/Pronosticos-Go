@@ -1320,6 +1320,28 @@ function startScheduledJobs() {
     console.log("[CRON] Generando pronósticos diarios...");
     const result = await generateDailyPredictions();
     console.log("[CRON] Pronósticos generados:", result);
+
+    // Después de pronósticos, generar combinadas
+    await sleep(5000);
+    try {
+      const comboService = require("./comboService");
+      const comboResult = await comboService.generateDailyCombos();
+      console.log("[CRON] Combinadas generadas:", comboResult.combos?.length || 0);
+    } catch (e) {
+      console.error("[CRON] Error generando combinadas:", e.message);
+    }
+  });
+
+  // Cada día a las 06:30: evaluar resultados de combinadas
+  cron.schedule("30 6 * * *", async () => {
+    console.log("[CRON] Evaluando resultados de combinadas...");
+    try {
+      const comboService = require("./comboService");
+      const result = await comboService.evaluateComboResults();
+      console.log("[CRON] Combinadas evaluadas:", result);
+    } catch (e) {
+      console.error("[CRON] Error evaluando combinadas:", e.message);
+    }
   });
 
   // Cada día a las 03:00: actualizar resultados de partidos finalizados (Football-Data)

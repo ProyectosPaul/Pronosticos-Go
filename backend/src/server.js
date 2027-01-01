@@ -28,6 +28,7 @@ const bankrollRoutes = require("./routes/bankroll");
 const telegramRoutes = require("./routes/telegram");
 const websocketRoutes = require("./routes/websocket");
 const pushRoutes = require("./routes/push");
+const combosRoutes = require("./routes/combos");
 const { startScheduledJobs } = require("./services/syncService");
 const { initTelegramBot } = require("./services/telegramBot");
 
@@ -103,6 +104,7 @@ app.use("/api/bankroll", bankrollRoutes);
 app.use("/api/telegram", telegramRoutes);
 app.use("/api/ws", websocketRoutes);
 app.use("/api/push", pushRoutes);
+app.use("/api/combos", combosRoutes);
 
 // PWA Service Worker (serve from root)
 app.get("/sw.js", (req, res) => {

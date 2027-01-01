@@ -937,4 +937,23 @@ interface DriftData {
   }>;
 }
 
+// ========================================================================
+// COMBOS API
+// ========================================================================
+
+export const combosApi = {
+  getActive: (limit = 10) =>
+    api.get<{ total: number; combos: any[]; generated_at: string }>("/combos", { params: { limit } }).then((r) => r.data),
+  getStats: () =>
+    api.get<any>("/combos/stats").then((r) => r.data),
+  getHistory: (limit = 20, days = 30) =>
+    api.get<{ total: number; combos: any[] }>("/combos/history", { params: { limit, days } }).then((r) => r.data),
+  generate: () =>
+    api.post<{ status: string; message: string; total_evaluated: number; combos: any[] }>("/combos/generate").then((r) => r.data),
+  evaluate: () =>
+    api.post<{ status: string; evaluated: number; won: number; lost: number }>("/combos/evaluate").then((r) => r.data),
+  getById: (id: string) =>
+    api.get<any>(`/combos/${id}`).then((r) => r.data),
+};
+
 export default api;

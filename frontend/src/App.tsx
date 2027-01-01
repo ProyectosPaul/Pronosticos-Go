@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import Home from "./pages/Home";
 import MatchDetail from "./pages/MatchDetail";
 import History from "./pages/History";
-import Combinadas from "./pages/Combinadas";
+import Combos from "./pages/Combos";
 import Sources from "./pages/Sources";
 import Performance from "./pages/Performance";
 import Login from "./pages/Login";
@@ -223,7 +223,7 @@ function AppContent() {
             <Route path="/" element={<Home />} />
             <Route path="/partido/:id" element={<MatchDetail />} />
             <Route path="/historial" element={<History />} />
-            <Route path="/combinadas" element={<Combinadas />} />
+            <Route path="/combinadas" element={<Combos />} />
             <Route path="/fuentes" element={<Sources />} />
             <Route path="/performance" element={<Performance />} />
             <Route path="/dashboard" element={<Dashboard />} />
