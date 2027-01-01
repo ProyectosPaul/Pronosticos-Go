@@ -367,23 +367,31 @@ async function syncOddsAndForecastsFromBSD() {
 
   for (const bsdEvent of bsdEvents) {
     try {
-      // Buscar evento local correspondiente por external_source_id o nombres
+      // Buscar evento local correspondiente por external_source_id o nombres (fuzzy match)
       const localRes = await query(
-        `SELECT e.id FROM events e
+        `SELECT e.id, hp.name as home_name, ap.name as away_name FROM events e
          JOIN participants hp ON hp.id = e.home_participant_id
          JOIN participants ap ON ap.id = e.away_participant_id
          WHERE e.external_source_id = $1
-            OR (hp.name = $2 AND ap.name = $3)
-         LIMIT 1`,
-        [`bsd_${bsdEvent.id}`, bsdEvent.home_team, bsdEvent.away_team]
+            OR e.scheduled_at BETWEEN $2 - INTERVAL '2 hours' AND $2 + INTERVAL '2 hours'
+         LIMIT 10`,
+        [`bsd_${bsdEvent.id}`, bsdEvent.event_date]
       );
 
-      if (localRes.rows.length === 0) {
+      // Fuzzy match por nombres de equipos
+      let localId = null;
+      for (const row of localRes.rows) {
+        if (teamsMatch(bsdEvent.home_team, row.home_name) && teamsMatch(bsdEvent.away_team, row.away_name)) {
+          localId = row.id;
+          break;
+        }
+      }
+
+      if (!localId) {
         if (matched < 5) console.log(`[SYNC BSD] No match: ${bsdEvent.home_team} vs ${bsdEvent.away_team} (id: ${bsdEvent.id})`);
         continue;
       }
       matched++;
-      const localId = localRes.rows[0].id;
 
       // ---- CUOTAS (consensus de mercado) ----
       try {
