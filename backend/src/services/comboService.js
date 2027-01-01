@@ -46,15 +46,16 @@ async function generateDailyCombos() {
       p.edge,
       p.uncertainty,
       e.scheduled_at,
-      e.competition,
+      c.name as competition,
       hp.name as home_team,
       ap.name as away_team,
-      e.metadata->>'importance' as importance,
-      e.metadata->>'venue' as venue
+      e.importance,
+      e.venue
     FROM predictions p
     JOIN events e ON e.id = p.event_id
     JOIN participants hp ON hp.id = e.home_participant_id
     JOIN participants ap ON ap.id = e.away_participant_id
+    JOIN competitions c ON c.id = e.competition_id
     WHERE p.is_published = true
       AND p.estimated_probability >= 80
       AND p.bet593_odds BETWEEN 1.5 AND 3.5
