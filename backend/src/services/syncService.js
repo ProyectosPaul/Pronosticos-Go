@@ -363,6 +363,7 @@ async function syncOddsAndForecastsFromBSD() {
   let totalOdds = 0;
   let totalForecasts = 0;
   const errors = [];
+  let matched = 0;
 
   for (const bsdEvent of bsdEvents) {
     try {
@@ -377,7 +378,11 @@ async function syncOddsAndForecastsFromBSD() {
         [`bsd_${bsdEvent.id}`, bsdEvent.home_team, bsdEvent.away_team]
       );
 
-      if (localRes.rows.length === 0) continue;
+      if (localRes.rows.length === 0) {
+        if (matched < 5) console.log(`[SYNC BSD] No match: ${bsdEvent.home_team} vs ${bsdEvent.away_team} (id: ${bsdEvent.id})`);
+        continue;
+      }
+      matched++;
       const localId = localRes.rows[0].id;
 
       // ---- CUOTAS (consensus de mercado) ----
@@ -493,6 +498,7 @@ async function syncOddsAndForecastsFromBSD() {
     await evaluateValueBetsForRecentEvents();
   }
 
+  console.log(`[SYNC BSD] Total matched: ${matched}, odds synced: ${totalOdds}, forecasts: ${totalForecasts}`);
   return { synced: totalOdds, forecasts: totalForecasts, errors };
 }
 
