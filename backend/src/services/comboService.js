@@ -12,7 +12,7 @@ const COMBO_CONFIG = {
   MAX_COMBO_ODDS: 15.0,        // Cuota máxima de la combinada
   MIN_LEGS: 2,                 // Mínimo de partidos
   MAX_LEGS: 4,                 // Máximo de partidos
-  MIN_EDGE: 12,                // Edge mínimo (%)
+  MIN_EDGE: 0.12,              // Edge mínimo (12% como decimal)
   KELLY_FRACTION: 0.25,        // Fracción de Kelly (25% = conservador)
   EXCLUDE_HIGH_VARIANCE: true, // Excluir derbies/rivalidades
   REQUIRE_CONFIRMED_LINEUP: false, // Requerir alineación confirmada (opcional)
@@ -229,7 +229,7 @@ function generateCombo(predictions, numLegs) {
     total_odds: parseFloat(totalOdds.toFixed(2)),
     total_probability: parseFloat((totalProb * 100).toFixed(2)),
     min_leg_probability: parseFloat(minProb.toFixed(2)),
-    avg_edge: parseFloat(avgEdge.toFixed(2)),
+    avg_edge: parseFloat((avgEdge * 100).toFixed(2)),
     avg_uncertainty: parseFloat(avgUncertainty.toFixed(2)),
     score: parseFloat(score.toFixed(2)),
     kelly_stake_pct: parseFloat(kellyStake.toFixed(2)),
@@ -300,7 +300,7 @@ function generateComboJustification(predictions, totalOdds, totalProb) {
   lines.push(`🎯 COMBINADA DE ${predictions.length} PARTIDOS`);
   lines.push(`📊 Cuota total: ${totalOdds.toFixed(2)}x`);
   lines.push(`📈 Probabilidad acumulada: ${totalProb.toFixed(1)}%`);
-  lines.push(`💰 Value total: ${(predictions.reduce((sum, p) => sum + parseFloat(p.edge), 0) / predictions.length).toFixed(1)}%`);
+  lines.push(`💰 Value total: ${(predictions.reduce((sum, p) => sum + parseFloat(p.edge), 0) / predictions.length * 100).toFixed(1)}%`);
   lines.push("");
   lines.push("📋 SELECCIONES:");
   
