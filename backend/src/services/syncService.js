@@ -1451,52 +1451,13 @@ async function updateFinishedResults() {
 }
 
 async function evaluatePredictionsForEvent(eventId, winner, homeScore, awayScore) {
-  const predsRes = await query(
-    `SELECT p.id, p.market, p.selection, p.estimated_probability, p.bet593_odds
-     FROM predictions p
-     WHERE p.event_id = $1 AND p.is_published = TRUE`,
-    [eventId]
-  );
-
-  for (const p of predsRes.rows) {
-    let isCorrect = false;
-    let profit = 0;
-
-    if (p.market === "1X2") {
-      isCorrect = (p.selection === winner);
-    } else if (p.market === "over_2_5") {
-      isCorrect = ((homeScore + awayScore) > 2.5 && p.selection === "over") ||
-                  ((homeScore + awayScore) < 2.5 && p.selection === "under");
-    } else if (p.market === "btts") {
-      isCorrect = ((homeScore > 0 && awayScore > 0) && p.selection === "yes") ||
-                  ((homeScore === 0 || awayScore === 0) && p.selection === "no");
-    }
-
-    const stake = 1;
-    if (isCorrect && p.bet593_odds) {
-      profit = stake * (parseFloat(p.bet593_odds) - 1);
-    } else {
-      profit = -stake;
-    }
-
-    const roi = profit / stake;
-    const impliedProb = 1 / (p.estimated_probability / 100);
-    const brierScore = Math.pow((isCorrect ? 1 : 0) - p.estimated_probability / 100, 2);
-    const logLoss = isCorrect
-      ? -Math.log(p.estimated_probability / 100)
-      : -Math.log(1 - p.estimated_probability / 100);
-
-    await query(
-      `INSERT INTO prediction_evaluations (prediction_id, is_correct, stake, profit, roi, brier_score, log_loss)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       ON CONFLICT (prediction_id) DO UPDATE SET
-         is_correct = EXCLUDED.is_correct,
-         profit = EXCLUDED.profit,
-         roi = EXCLUDED.roi,
-         brier_score = EXCLUDED.brier_score,
-         log_loss = EXCLUDED.log_loss`,
-      [p.id, isCorrect, stake, profit, roi, brierScore, logLoss]
-    );
+  // La evaluación detallada (ROI, Brier, log loss) la realiza trackingService.
+  // Se delega para mantener una única fuente de verdad.
+  try {
+    const trackingService = require("./trackingService");
+    await trackingService.evaluateFinishedPredictions();
+  } catch (e) {
+    console.error(`[CRON Results] Error evaluando predicciones del evento ${eventId}:`, e.message);
   }
 }
 
