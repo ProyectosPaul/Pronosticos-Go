@@ -304,6 +304,7 @@ router.post("/trigger-sync/:jobName", async (req, res, next) => {
 
   const jobMap = {
     "sync_odds": syncService.syncOddsFromTheOddsAPI,
+    "sync_odds_bsd": syncService.syncOddsAndForecastsFromBSD,
     "sync_events": syncService.syncEventsFromFootballData,
     "sync_injuries_lineups": syncService.syncInjuriesAndLineups,
     "sync_news": syncService.syncLockerRoomNews,
