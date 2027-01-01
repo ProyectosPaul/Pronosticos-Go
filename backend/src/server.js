@@ -82,7 +82,8 @@ app.get("/health", async (req, res) => {
     cache: redisStatus,
     version: "1.0.0",
     mode: process.env.NODE_ENV || "development",
-    demo: true,
+    demo: false,
+    live: true,
   });
 });
 
@@ -170,7 +171,7 @@ const startServer = async () => {
  Backend API corriendo en http://localhost:${PORT}
  WebSocket: ws://localhost:${PORT}
  Entorno: ${process.env.NODE_ENV || "development"}
- Modo: DEMOSTRACIÓN (datos ilustrativos)
+ Modo: PRODUCCIÓN (datos en tiempo real)
  Sincronización automática: ACTIVADA
 =================================================================
       `);

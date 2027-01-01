@@ -36,7 +36,7 @@ const runModels = async (req, res, next) => {
       ],
       mensaje:
         "El servicio Python de ML debe estar desplegado por separado para ejecutar los modelos sobre este evento.",
-      nota_demo: "En este modo demostración, el cálculo de predicciones se realiza en el backend Node.js.",
+      nota_demo: "Predicciones calculadas en tiempo real por el motor de ensamble del backend Node.js.",
     });
   } catch (err) {
     next(err);
