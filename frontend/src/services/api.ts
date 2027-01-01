@@ -1,16 +1,19 @@
 import axios from "axios";
 
-// Runtime API base resolution - checks window.__API_BASE__ first (injected at runtime),
-// then falls back to build-time VITE_API_URL, then /api for same-origin proxy
-const getApiBase = () => {
-  if (typeof window !== "undefined" && window.__API_BASE__) {
-    return window.__API_BASE__;
-  }
-  return import.meta.env.VITE_API_URL || "/api";
-};
+// Runtime API base resolution - reads from runtime config injected by server
+let API_BASE: string;
+
+if (typeof window !== "undefined" && (window as any).__API_BASE__) {
+  API_BASE = (window as any).__API_BASE__;
+} else if (import.meta.env.VITE_API_URL) {
+  API_BASE = import.meta.env.VITE_API_URL;
+} else {
+  // Default to Railway backend service URL or relative /api
+  API_BASE = "https://backend-production-c03105bf.up.railway.app/api";
+}
 
 const api = axios.create({
-  baseURL: getApiBase(),
+  baseURL: API_BASE,
   headers: {
     "Content-Type": "application/json",
   },
