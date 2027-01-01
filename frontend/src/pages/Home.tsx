@@ -12,6 +12,7 @@ import EmptyState from "../components/EmptyState";
 import { ValueBetBadge, CompactValueBadge } from "../components/ValueBetBadge";
 import Bet593Actions from "../components/Bet593Actions";
 import { SkeletonStatRow, SkeletonList } from "../components/Skeleton";
+import { formatEcuador } from "../utils/date";
 
 const SECTIONS: Array<{ key: string; title: string; icon: any; subtitle: string }> = [
   { key: "best", title: "A. MEJORES PRONÓSTICOS DEL DÍA", icon: Trophy, subtitle: "Selecciones con mayor valor esperado del día" },
@@ -217,7 +218,7 @@ export default function Home() {
                 Última actualización
               </div>
               <div className="text-sm font-mono text-white whitespace-nowrap">
-                {new Date().toLocaleString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+                {formatEcuador(new Date(), "dd/MM/yyyy HH:mm")} (hora Ecuador)
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -581,7 +582,7 @@ export default function Home() {
                 return (
                   <tr key={pred.id} className={isValue ? "bg-neon-green/5 border-l-2 border-neon-green" : ""}>
                     <td className="font-mono text-xs text-gray-400">
-                      {pred.scheduled_at ? new Date(pred.scheduled_at).toLocaleDateString("es-ES") : "—"}
+                      {pred.scheduled_at ? formatEcuador(pred.scheduled_at, "dd/MM HH:mm") : "—"}
                     </td>
                     <td className="text-sm text-white">
                       {pred.home_team} vs {pred.away_team}

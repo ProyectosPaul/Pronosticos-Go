@@ -9,6 +9,7 @@ import { ValueBetBadge, CompactValueBadge } from "../components/ValueBetBadge";
 import Bet593Actions from "../components/Bet593Actions";
 import LockerRoomPanel from "../components/LockerRoomPanel";
 import SharpMoneyIndicator from "../components/SharpMoneyIndicator";
+import { formatEcuador } from "../utils/date";
 
 import { bankrollApi } from "../services/api";
 import { useCallback } from "react";
@@ -177,12 +178,12 @@ export default function MatchDetail() {
             </div>
           </div>
           <p className="text-xs text-gray-500 font-mono mt-1">
-            {prediction.competition} • {prediction.sport} • {new Date(prediction.scheduled_at).toLocaleString("es-ES")}
+            {prediction.competition} • {prediction.sport} • {formatEcuador(prediction.scheduled_at, "EEEE dd/MM/yyyy HH:mm")} (hora Ecuador)
           </p>
         </div>
         <div className="flex items-end gap-3">
           <span className="font-mono text-xs text-gray-400">
-            Generado: {new Date(prediction.generated_at).toLocaleDateString("es-ES")}
+            Generado: {formatEcuador(prediction.generated_at, "dd/MM/yyyy HH:mm")}
           </span>
         </div>
       </div>

@@ -1,14 +1,16 @@
 import React from "react";
-import { format } from "date-fns";
+import { useNavigate } from "react-router-dom";
 import { ChevronRight, Clock, Trophy, Shield, Coin, DollarSign } from "lucide-react";
 import { Prediction } from "../services/api";
 import { ConfidenceBadge, ProbabilityChip, EVChip } from "./ConfidenceBadge";
+import { formatEcuador } from "../utils/date";
 
 interface PredictionCardProps {
   prediction: Prediction;
 }
 
 export default function PredictionCard({ prediction }: PredictionCardProps) {
+  const navigate = useNavigate();
   const p = prediction;
   const prob = Number(p.estimated_probability) || 0;
   const ev = Number(p.expected_value) || 0;
@@ -16,15 +18,8 @@ export default function PredictionCard({ prediction }: PredictionCardProps) {
     p.bet593_odds != null && String(p.bet593_odds).trim() !== ""
       ? Number(p.bet593_odds)
       : null;
-  const dateStr = p.scheduled_at
-    ? (() => {
-        try {
-          return format(new Date(p.scheduled_at), "dd/MM/yyyy HH:mm");
-        } catch {
-          return new Date(p.scheduled_at).toLocaleString("es-ES");
-        }
-      })()
-    : "—";
+  // Siempre en horario de Ecuador (UTC-5)
+  const dateStr = formatEcuador(p.scheduled_at, "dd/MM/yyyy HH:mm");
   const confidenceLabel: Record<string, string> = {
     excepcional: "Excepcional",
     excelente: "Excelente",
@@ -96,9 +91,7 @@ export default function PredictionCard({ prediction }: PredictionCardProps) {
       <div className="mt-3 flex justify-end">
         <button
           className="text-xs font-medium text-neon-green hover:text-neon-green_dim flex items-center gap-1"
-          onClick={() => {
-            // Navegación manejada por el padre
-          }}
+          onClick={() => navigate(`/partido/${p.id}`)}
         >
           Ver análisis completo <ChevronRight size={14} />
         </button>

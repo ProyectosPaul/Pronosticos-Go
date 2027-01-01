@@ -9,6 +9,7 @@ import { X, Calculator, Target, Zap, AlertTriangle, CheckCircle, Loader2, Info }
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { motion, AnimatePresence } from "framer-motion";
+import { formatEcuador } from "../utils/date";
 
 interface BetLoggerProps {
   isOpen: boolean;
@@ -195,7 +196,7 @@ export default function BetLogger({ isOpen, onClose, onSubmit, initialData, curr
     : "Apuesta manual";
 
   const eventDate = initialData?.scheduled_at
-    ? format(new Date(initialData.scheduled_at), "EEEE dd 'de' MMMM 'a las' HH:mm", { locale: es })
+    ? `${formatEcuador(initialData.scheduled_at, "EEEE dd 'de' MMMM 'a las' HH:mm")} (hora Ecuador)`
     : null;
 
   return (
