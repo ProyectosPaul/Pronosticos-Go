@@ -44,7 +44,11 @@ const adminRateLimit = process.env.NODE_ENV === 'production'
       legacyHeaders: false,
       keyGenerator: (req) => {
         const apiKey = req.headers['x-admin-key'] || 'anonymous';
-        const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+        // Handle IPv6 mapped IPv4 (::ffff:127.0.0.1) and normalize
+        let ip = req.ip || req.socket?.remoteAddress || 'unknown';
+        if (ip.includes('::ffff:')) {
+          ip = ip.replace('::ffff:', '');
+        }
         return `${apiKey}-${ip}`;
       },
       skip: (req) => req.method === 'GET',

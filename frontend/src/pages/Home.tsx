@@ -9,6 +9,7 @@ import StatCard from "../components/StatCard";
 import EmptyState from "../components/EmptyState";
 import { ValueBetBadge, CompactValueBadge } from "../components/ValueBetBadge";
 import Bet593Actions from "../components/Bet593Actions";
+import { SkeletonStatRow, SkeletonList } from "../components/Skeleton";
 
 const SECTIONS: Array<{ key: string; title: string; icon: any; subtitle: string }> = [
   { key: "best", title: "A. MEJORES PRONÓSTICOS DEL DÍA", icon: Trophy, subtitle: "Selecciones con mayor valor esperado del día" },
@@ -134,9 +135,29 @@ export default function Home() {
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center py-20">
-        <Loader2 className="w-10 h-10 text-neon-green animate-spin" />
-        <p className="mt-4 text-xs text-gray-500 font-mono">Cargando pronósticos...</p>
+      <div className="space-y-8">
+        {/* Header skeleton */}
+        <div className="card-stat">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-3">
+              <div className="h-9 w-64 rounded bg-graphite_light animate-pulse" />
+              <div className="h-5 w-40 rounded bg-graphite_light animate-pulse" />
+              <div className="h-3 w-72 rounded bg-graphite_light animate-pulse" />
+            </div>
+            <div className="flex gap-2">
+              <div className="h-10 w-28 rounded bg-graphite_light animate-pulse" />
+              <div className="h-10 w-32 rounded bg-graphite_light animate-pulse" />
+            </div>
+          </div>
+        </div>
+        <SkeletonStatRow count={4} />
+        <div>
+          <div className="h-6 w-56 rounded bg-graphite_light animate-pulse mb-4" />
+          <SkeletonList count={3} />
+        </div>
+        <p className="text-center text-xs text-gray-600 font-mono animate-pulse">
+          Cargando pronósticos...
+        </p>
       </div>
     );
   }

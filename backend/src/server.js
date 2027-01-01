@@ -35,6 +35,9 @@ const app = express();
 const httpServer = createServer(app);
 const PORT = process.env.PORT || 5000;
 
+// Trust proxy for Railway (fixes IPv6 warning in express-rate-limit)
+app.set("trust proxy", 1);
+
 // Initialize Socket.io
 const io = initializeSocket(httpServer);
 app.set("io", io);

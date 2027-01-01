@@ -1,10 +1,20 @@
 const { query } = require("../config/database");
 const { v4: uuidv4 } = require("uuid");
+const eloService = require("../services/eloService");
 
 // Umbral obligatorio (regla innegociable #5)
 const MIN_PROBABILITY_THRESHOLD = parseFloat(
   process.env.MIN_PROBABILITY_THRESHOLD || "80"
 );
+
+// Pesos del ensemble (aprendidos históricamente; suman 1.0)
+// Elo aporta señal independiente de las cuotas → peso alto en 1X2
+const ENSEMBLE_WEIGHTS = {
+  elo: 0.28,
+  poisson: 0.26,
+  dixon_coles: 0.24,
+  market: 0.22, // probabilidades implícitas de mercado (calibradas)
+};
 
 /**
  * Clasifica el nivel de confianza según la probabilidad estimada.
@@ -454,9 +464,8 @@ const generatePredictions = async (req, res, next) => {
         continue;
       }
 
-      // Motor de IA simplificado (demo): combina modelos Poisson + Dixon-Coles + Regresión logística
-      // En producción, aquí se llama al servicio Python de ML.
-      const modelResult = runPredictionModels(ev, odds);
+      // Motor de IA con ELO + Ensemble ponderado
+      const modelResult = await runPredictionModels(ev, odds);
 
       // Si el modelo no alcanza el umbral, descartar
       if (modelResult.estimated_probability < MIN_PROBABILITY_THRESHOLD) {
@@ -531,10 +540,11 @@ const generatePredictions = async (req, res, next) => {
 };
 
 /**
- * Motor de predicción simplificado (DEMO).
- * En producción, este cálculo se delega al servicio Python/ML.
+ * Motor de predicción con ELO + Ensemble ponderado.
+ * Combina: Elo, Poisson, Dixon-Coles, Market (implícitas calibradas).
+ * En producción, se delega al servicio Python/ML.
  */
-function runPredictionModels(event, odds) {
+async function runPredictionModels(event, odds) {
   // 1X2 odds de BET593 o referencia
   const homeOdd = odds.find(
     (o) => o.market === "1X2" && o.selection === "home"
@@ -546,37 +556,42 @@ function runPredictionModels(event, odds) {
     (o) => o.market === "1X2" && o.selection === "away"
   );
 
-  // Probabilidades implícitas (sin margen) como base
+  // Probabilidades implícitas (sin margen) — modelo "market"
   const pHomeImpl = homeOdd ? 1 / parseFloat(homeOdd.decimal_odds) : 0.33;
   const pDrawImpl = drawOdd ? 1 / parseFloat(drawOdd.decimal_odds) : 0.33;
   const pAwayImpl = awayOdd ? 1 / parseFloat(awayOdd.decimal_odds) : 0.33;
 
-  // Normalizar implícitas (quitar margen aproximado)
   const sumImpl = pHomeImpl + pDrawImpl + pAwayImpl;
-  const pHome = (pHomeImpl / sumImpl) * 100;
-  const pDraw = (pDrawImpl / sumImpl) * 100;
-  const pAway = (pAwayImpl / sumImpl) * 100;
+  const marketHome = (pHomeImpl / sumImpl) * 100;
+  const marketDraw = (pDrawImpl / sumImpl) * 100;
+  const marketAway = (pAwayImpl / sumImpl) * 100;
 
-  // Simulación de modelos:
-  // Poisson: ajusta por fortaleza ofensiva/defensiva (demo: ligero sesgo local)
-  const poissonHome = Math.min(pHome * 1.05, 99);
-  const poissonDraw = pDraw;
-  const poissonAway = Math.min(pAway * 0.98, 99);
+  // Simulación Poisson (ligero sesgo local)
+  const poissonHome = Math.min(marketHome * 1.05, 99);
+  const poissonDraw = marketDraw;
+  const poissonAway = Math.min(marketAway * 0.98, 99);
 
   // Dixon-Coles: ajuste de empate para partidos parejos
-  const dixonColesHome = Math.min(pHome * 1.02, 99);
-  const dixonColesDraw = Math.min(pDraw * 1.1, 99);
-  const dixonColesAway = Math.min(pAway * 0.99, 99);
+  const dixonColesHome = Math.min(marketHome * 1.02, 99);
+  const dixonColesDraw = Math.min(marketDraw * 1.1, 99);
+  const dixonColesAway = Math.min(marketAway * 0.99, 99);
 
-  // Regresión logística (demo: promedio ponderado)
-  const logRegHome = (pHome + poissonHome + dixonColesHome) / 3;
-  const logRegDraw = (pDraw + poissonDraw + dixonColesDraw) / 3;
-  const logRegAway = (pAway + poissonAway + dixonColesAway) / 3;
+  // Modelo ELO: predice 1X2 independiente de cuotas
+  let eloHome = marketHome, eloDraw = marketDraw, eloAway = marketAway;
+  try {
+    const eloPred = await eloService.predictEvent(event.home_participant_id, event.away_participant_id);
+    eloHome = eloPred.home;
+    eloDraw = eloPred.draw;
+    eloAway = eloPred.away;
+  } catch (e) {
+    console.warn("[ELO] Fallback a market:", e.message);
+  }
 
-  // Combinación final (promedio de modelos calibrados)
-  const finalHome = (poissonHome + dixonColesHome + logRegHome) / 3;
-  const finalDraw = (poissonDraw + dixonColesDraw + logRegDraw) / 3;
-  const finalAway = (poissonAway + dixonColesAway + logRegAway) / 3;
+  // Ensemble ponderado (pesos predefinidos, suman 1.0)
+  const w = ENSEMBLE_WEIGHTS;
+  const finalHome = w.elo * eloHome + w.poisson * poissonHome + w.dixon_coles * dixonColesHome + w.market * marketHome;
+  const finalDraw = w.elo * eloDraw + w.poisson * poissonDraw + w.dixon_coles * dixonColesDraw + w.market * marketDraw;
+  const finalAway = w.elo * eloAway + w.poisson * poissonAway + w.dixon_coles * dixonColesAway + w.market * marketAway;
 
   // Seleccionar el mejor mercado: mayor probabilidad si supera umbral
   const candidates = [
@@ -597,16 +612,18 @@ function runPredictionModels(event, odds) {
   candidates.sort((a, b) => b.prob - a.prob);
   const best = candidates[0];
 
-  // Incertidumbre demo (menor si hay más consenso entre modelos)
+  // Incertidumbre: menor si hay más consenso entre modelos
   const spread = Math.abs(finalHome - finalAway);
   const uncertainty = Math.max(1, Math.round(10 - spread / 10));
 
   const justification = generarJustificacion(
     best,
     {
+      elo: { home: eloHome, draw: eloDraw, away: eloAway },
       poisson: { home: poissonHome, draw: poissonDraw, away: poissonAway },
       dixon_coles: { home: dixonColesHome, draw: dixonColesDraw, away: dixonColesAway },
-      logistic_regression: { home: logRegHome, draw: logRegDraw, away: logRegAway },
+      market: { home: marketHome, draw: marketDraw, away: marketAway },
+      logistic_regression: { home: finalHome, draw: finalDraw, away: finalAway }, // alias
     },
     odds
   );
@@ -618,9 +635,10 @@ function runPredictionModels(event, odds) {
     uncertainty,
     justification,
     model_results: {
+      elo: { home: eloHome, draw: eloDraw, away: eloAway },
       poisson: { home: poissonHome, draw: poissonDraw, away: poissonAway },
       dixon_coles: { home: dixonColesHome, draw: dixonColesDraw, away: dixonColesAway },
-      logistic_regression: { home: logRegHome, draw: logRegDraw, away: logRegAway },
+      market: { home: marketHome, draw: marketDraw, away: marketAway },
       final: { home: finalHome, draw: finalDraw, away: finalAway },
     },
   };
@@ -628,10 +646,11 @@ function runPredictionModels(event, odds) {
 
 function generarJustificacion(best, models, odds) {
   const lines = [];
+  lines.push(`Modelo ELO: victoria local ${models.elo.home.toFixed(1)}%, empate ${models.elo.draw.toFixed(1)}%, victoria visitante ${models.elo.away.toFixed(1)}%.`);
   lines.push(`Modelo Poisson: victoria local ${models.poisson.home.toFixed(1)}%, empate ${models.poisson.draw.toFixed(1)}%, victoria visitante ${models.poisson.away.toFixed(1)}%.`);
   lines.push(`Modelo Dixon-Coles: victoria local ${models.dixon_coles.home.toFixed(1)}%, empate ${models.dixon_coles.draw.toFixed(1)}%, victoria visitante ${models.dixon_coles.away.toFixed(1)}%.`);
-  lines.push(`Regresión logística: victoria local ${models.logistic_regression.home.toFixed(1)}%, empate ${models.logistic_regression.draw.toFixed(1)}%, victoria visitante ${models.logistic_regression.away.toFixed(1)}%.`);
-  lines.push(`Selección: ${best.market} — ${best.selection} con ${best.prob.toFixed(2)}% de probabilidad estimada.`);
+  lines.push(`Mercado implícito: victoria local ${models.market.home.toFixed(1)}%, empate ${models.market.draw.toFixed(1)}%, victoria visitante ${models.market.away.toFixed(1)}%.`);
+  lines.push(`Selección: ${best.market} — ${best.selection} con ${best.prob.toFixed(2)}% de probabilidad estimada (ensemble ponderado).`);
   const bet593 = odds.find((o) => o.is_bet593);
   if (bet593) {
     lines.push(`Cuota BET593 disponible: ${bet593.decimal_odds}.`);

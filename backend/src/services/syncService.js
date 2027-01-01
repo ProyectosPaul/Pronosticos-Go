@@ -1,11 +1,12 @@
 /**
  * PRONÓSTICOS GO — Sync Service
  * Sincronización automática con APIs gratuitas:
- * - The Odds API (cuotas en vivo, 500 req/mes gratis)
- * - Football-Data.org (eventos, resultados, standings, 10 req/min gratis)
- * - API-Football via RapidAPI (stats, lesiones, alineaciones, H2H, 100 req/día gratis)
- * - NewsAPI (noticias camerino, 100 req/día gratis)
- * - Sofascore (no oficial, alineaciones confirmadas, ratings)
+ * - BSD (sports.bzzoiro.com) - PRINCIPAL: injuries, lineups, xG, odds 161 bookmakers, forecasts
+ * - API-Football (api-football.com) - BACKUP: injuries, lineups, H2H, stats
+ * - The Odds API - cuotas BET593 (500 credits/mes)
+ * - Football-Data.org - eventos, resultados, standings (10 req/min)
+ * - NewsAPI - noticias locker room (100 req/día)
+ * - OpenWeatherMap - clima partidos (1,000 calls/día)
  *
  * REGLAS: No inventar datos. Solo fuentes autorizadas. Rate limits estrictos.
  */
@@ -25,12 +26,19 @@ const ODDS_API_BASE = process.env.ODDS_API_BASE || "https://api.the-odds-api.com
 const FOOTBALL_DATA_KEY = process.env.FOOTBALL_DATA_API_KEY;
 const FOOTBALL_DATA_BASE = "https://api.football-data.org/v4";
 
+// API-Football (directo, no RapidAPI)
 const API_FOOTBALL_KEY = process.env.API_FOOTBALL_KEY;
-const API_FOOTBALL_HOST = process.env.API_FOOTBALL_HOST || "api-football-v1.p.rapidapi.com";
-const API_FOOTBALL_BASE = `https://${API_FOOTBALL_HOST}/v3`;
+const API_FOOTBALL_BASE = "https://v3.football.api-sports.io";
+
+// BSD - Fuente principal gratuita (100 req/min, sin cuota mensual)
+const BSD_API_KEY = process.env.BSD_API_KEY;
+const BSD_BASE = "https://sports.bzzoiro.com/api/v2";
 
 const NEWS_API_KEY = process.env.NEWS_API_KEY;
 const NEWS_API_BASE = "https://newsapi.org/v2";
+
+const OPENWEATHER_KEY = process.env.OPENWEATHER_API_KEY;
+const OPENWEATHER_BASE = "https://api.openweathermap.org/data/2.5";
 
 const SOFASCORE_BASE = "https://api.sofascore.com/api/v1";
 
@@ -299,6 +307,164 @@ async function syncOddsFromTheOddsAPI() {
   return { synced: totalOdds, errors };
 }
 
+// ============================================================================
+// 2b. SINCRONIZACIÓN DE CUOTAS Y FORECASTS (BSD v2 - SIN LÍMITE DE CUOTA)
+// Endpoints v2: /events/, /events/{id}/odds/, /predictions/
+// ============================================================================
+async function syncOddsAndForecastsFromBSD() {
+  if (!BSD_API_KEY) {
+    return { synced: 0, error: "BSD_API_KEY no configurada" };
+  }
+
+  const headers = { "Authorization": `Token ${BSD_API_KEY}` };
+
+  // Obtener eventos programados próximos 3 días desde BSD
+  const dateFrom = new Date().toISOString().split("T")[0];
+  const dateTo = new Date(Date.now() + 3 * 86400000).toISOString().split("T")[0];
+
+  let bsdEvents = [];
+  try {
+    const res = await axios.get(`${BSD_BASE}/events/`, {
+      headers,
+      params: { date_from: dateFrom, date_to: dateTo, status: "scheduled", limit: 200 },
+      timeout: 15000
+    });
+    bsdEvents = res.data.results || [];
+  } catch (e) {
+    console.error("[SYNC BSD] Error listando eventos:", e.message);
+    return { synced: 0, error: e.message };
+  }
+
+  let totalOdds = 0;
+  let totalForecasts = 0;
+  const errors = [];
+
+  for (const bsdEvent of bsdEvents) {
+    try {
+      // Buscar evento local correspondiente por external_source_id o nombres
+      const localRes = await query(
+        `SELECT e.id FROM events e
+         JOIN participants hp ON hp.id = e.home_participant_id
+         JOIN participants ap ON ap.id = e.away_participant_id
+         WHERE e.external_source_id = $1
+            OR (hp.name = $2 AND ap.name = $3)
+         LIMIT 1`,
+        [`bsd_${bsdEvent.id}`, bsdEvent.home_team, bsdEvent.away_team]
+      );
+
+      if (localRes.rows.length === 0) continue;
+      const localId = localRes.rows[0].id;
+
+      // ---- CUOTAS (consensus de mercado) ----
+      try {
+        const oddsRes = await axios.get(`${BSD_BASE}/events/${bsdEvent.id}/odds/`, {
+          headers,
+          timeout: 10000
+        });
+
+        const odds = oddsRes.data.odds;
+        if (odds) {
+          const sourceId = await getOrCreateSource("BSD Consensus");
+
+          const oddsMap = [
+            { market: "1X2", selection: "home", value: odds.home_win },
+            { market: "1X2", selection: "draw", value: odds.draw },
+            { market: "1X2", selection: "away", value: odds.away_win },
+            { market: "over_2_5", selection: "over", value: odds.over_25_goals },
+            { market: "over_2_5", selection: "under", value: odds.under_25_goals },
+            { market: "btts", selection: "yes", value: odds.btts_yes },
+            { market: "btts", selection: "no", value: odds.btts_no },
+          ];
+
+          for (const o of oddsMap) {
+            if (!o.value) continue;
+            const decimalOdds = parseFloat(o.value);
+            if (isNaN(decimalOdds) || decimalOdds <= 1) continue;
+
+            const impliedProb = 1 / decimalOdds;
+            await query(
+              `INSERT INTO odds (event_id, source_id, market, selection, decimal_odds, implied_probability, is_bet593, observed_at)
+               VALUES ($1,$2,$3,$4,$5,$6,false,NOW())
+               ON CONFLICT (event_id, source_id, market, selection) DO UPDATE SET
+                 decimal_odds = EXCLUDED.decimal_odds,
+                 implied_probability = EXCLUDED.implied_probability,
+                 observed_at = NOW()`,
+              [localId, sourceId, o.market, o.selection, decimalOdds, impliedProb]
+            );
+            totalOdds++;
+          }
+        }
+      } catch (e) {
+        console.error(`[SYNC BSD Odds] Event ${bsdEvent.id}:`, e.message);
+      }
+
+      await sleep(700);
+    } catch (e) {
+      errors.push({ event: `${bsdEvent.home_team} vs ${bsdEvent.away_team}`, error: e.message });
+    }
+  }
+
+  // ---- FORECASTS batch desde /predictions/ ----
+  try {
+    const predRes = await axios.get(`${BSD_BASE}/predictions/`, {
+      headers,
+      params: { date_from: dateFrom, date_to: dateTo, limit: 200 },
+      timeout: 15000
+    });
+
+    for (const pred of predRes.data.results || []) {
+      try {
+        const localRes = await query(
+          `SELECT e.id FROM events e
+           JOIN participants hp ON hp.id = e.home_participant_id
+           JOIN participants ap ON ap.id = e.away_participant_id
+           WHERE e.external_source_id = $1
+              OR (hp.name = $2 AND ap.name = $3)
+           LIMIT 1`,
+          [`bsd_${pred.event.id}`, pred.event.home_team, pred.event.away_team]
+        );
+
+        if (localRes.rows.length === 0) continue;
+
+        await query(
+          `UPDATE events
+           SET metadata = jsonb_set(
+             COALESCE(metadata, '{}'),
+             '{bsd_forecast}',
+             $1::jsonb
+           )
+           WHERE id = $2`,
+          [JSON.stringify({
+            home_win: pred.markets.match_result?.prob_home,
+            draw: pred.markets.match_result?.prob_draw,
+            away_win: pred.markets.match_result?.prob_away,
+            predicted: pred.markets.match_result?.predicted,
+            over_1_5: pred.markets.over_under?.prob_over_15,
+            over_2_5: pred.markets.over_under?.prob_over_25,
+            over_3_5: pred.markets.over_under?.prob_over_35,
+            btts_yes: pred.markets.btts?.prob_yes,
+            confidence: pred.model?.confidence,
+            model: pred.model?.version,
+            recommendations: pred.recommendations
+          }), localRes.rows[0].id]
+        );
+        totalForecasts++;
+      } catch (e) {
+        console.error(`[SYNC BSD Forecast] Pred ${pred.id}:`, e.message);
+      }
+      await sleep(300);
+    }
+  } catch (e) {
+    console.error("[SYNC BSD] Error predictions:", e.message);
+  }
+
+  if (totalOdds > 0) {
+    await evaluateValueBetsForRecentEvents();
+  }
+
+  return { synced: totalOdds, forecasts: totalForecasts, errors };
+}
+
 async function importOddsForEvent(eventId, game) {
   const marketMap = { "h2h": "1X2", "totals": "over_2_5", "btts": "btts" };
   const selectionMap = {
@@ -355,14 +521,241 @@ async function importOddsForEvent(eventId, game) {
 }
 
 // ============================================================================
-// 3. SINCRONIZACIÓN LESIONES / ALINEACIONES / H2H (API-Football)
+// 3. SINCRONIZACIÓN LESIONES / ALINEACIONES / H2H / xG (BSD + API-Football backup)
 // ============================================================================
 async function syncInjuriesAndLineups() {
-  if (!API_FOOTBALL_KEY) {
-    return { synced: 0, error: "API_FOOTBALL_KEY no configurada" };
+  // PRIMERO: BSD (sin límite de cuota, datos más completos)
+  if (BSD_API_KEY) {
+    return await syncInjuriesLineupsFromBSD();
   }
 
-  // Eventos en los próximos 2 días (programados o en vivo)
+  // BACKUP: API-Football (100 req/día)
+  if (API_FOOTBALL_KEY) {
+    return await syncInjuriesLineupsFromAPIFootball();
+  }
+
+  return { synced: 0, error: "No API keys configuradas (BSD ni API-Football)" };
+}
+
+async function syncInjuriesLineupsFromBSD() {
+  const headers = { "Authorization": `Token ${BSD_API_KEY}` };
+
+  // Obtener eventos BSD próximos 2 días
+  const dateFrom = new Date(Date.now() - 86400000).toISOString().split("T")[0];
+  const dateTo = new Date(Date.now() + 2 * 86400000).toISOString().split("T")[0];
+
+  let bsdEvents = [];
+  try {
+    const res = await axios.get(`${BSD_BASE}/events/`, {
+      headers,
+      params: { date_from: dateFrom, date_to: dateTo, limit: 100 },
+      timeout: 15000
+    });
+    bsdEvents = res.data.results || [];
+  } catch (e) {
+    console.error("[SYNC BSD] Error listando eventos:", e.message);
+    return { synced: 0, error: e.message };
+  }
+
+  let totalSynced = 0;
+
+  for (const bsdEvent of bsdEvents) {
+    try {
+      // Buscar evento local
+      const localRes = await query(
+        `SELECT e.id, hp.id as home_id, ap.id as away_id
+         FROM events e
+         JOIN participants hp ON hp.id = e.home_participant_id
+         JOIN participants ap ON ap.id = e.away_participant_id
+         WHERE e.external_source_id = $1
+            OR (hp.name = $2 AND ap.name = $3)
+         LIMIT 1`,
+        [`bsd_${bsdEvent.id}`, bsdEvent.home_team, bsdEvent.away_team]
+      );
+
+      if (localRes.rows.length === 0) continue;
+      const local = localRes.rows[0];
+      const bsdEventId = bsdEvent.id;
+
+      // ---- DISPONIBILIDAD (lesiones/suspensiones) ----
+      try {
+        const availRes = await axios.get(`${BSD_BASE}/events/${bsdEventId}/availability/`, {
+          headers,
+          timeout: 10000
+        });
+
+        const avail = availRes.data;
+        // Estructura: { home: { unavailable: [...] }, away: { unavailable: [...] } }
+        for (const side of ["home", "away"]) {
+          const teamData = avail[side];
+          if (!teamData) continue;
+          const participantId = side === "home" ? local.home_id : local.away_id;
+
+          for (const player of teamData.unavailable || teamData.players || []) {
+            await query(
+              `INSERT INTO absences (participant_id, player_name, reason, expected_return, impact, reported_at)
+               VALUES ($1, $2, $3, $4, $5, NOW())
+               ON CONFLICT (participant_id, player_name, reason) DO UPDATE SET
+                 expected_return = EXCLUDED.expected_return,
+                 impact = EXCLUDED.impact,
+                 reported_at = NOW()`,
+              [
+                participantId,
+                player.name || player.player_name,
+                mapBSDUnavailableType(player.reason || player.type),
+                player.expected_return || player.return_date || null,
+                mapBSDImpact(player.severity || player.status)
+              ]
+            );
+            totalSynced++;
+          }
+        }
+      } catch (e) {
+        if (e.response?.status !== 404) {
+          console.error(`[SYNC BSD Availability] Event ${bsdEventId}:`, e.message);
+        }
+      }
+
+      // ---- ALINEACIONES CONFIRMADAS ----
+      try {
+        const lineupsRes = await axios.get(`${BSD_BASE}/events/${bsdEventId}/lineups/`, {
+          headers,
+          timeout: 10000
+        });
+
+        const lineups = lineupsRes.data.lineups;
+        if (lineups) {
+          for (const side of ["home", "away"]) {
+            const lineup = lineups[side];
+            if (!lineup || !lineup.players) continue;
+            const participantId = side === "home" ? local.home_id : local.away_id;
+
+            const startingXI = lineup.players
+              .filter(p => p.jersey_number != null)
+              .map(p => ({
+                position: p.position,
+                number: p.jersey_number,
+                player: p.name,
+                captain: p.captain
+              }));
+
+            await query(
+              `INSERT INTO confirmed_lineups (event_id, participant_id, formation, starting_xi, substitutes, confirmed_at, source)
+               VALUES ($1, $2, $3, $4, $5, NOW(), 'bsd')
+               ON CONFLICT (event_id, participant_id) DO UPDATE SET
+                 formation = EXCLUDED.formation,
+                 starting_xi = EXCLUDED.starting_xi,
+                 substitutes = EXCLUDED.substitutes,
+                 confirmed_at = NOW()`,
+              [
+                local.id,
+                participantId,
+                lineup.formation,
+                JSON.stringify(startingXI),
+                JSON.stringify([])
+              ]
+            );
+            totalSynced++;
+          }
+        }
+      } catch (e) {
+        if (e.response?.status !== 404) {
+          console.error(`[SYNC BSD Lineups] Event ${bsdEventId}:`, e.message);
+        }
+      }
+
+      // ---- STATS con xG ----
+      try {
+        const statsRes = await axios.get(`${BSD_BASE}/events/${bsdEventId}/stats/`, {
+          headers,
+          timeout: 10000
+        });
+
+        const stats = statsRes.data;
+        if (stats) {
+          for (const side of ["home", "away"]) {
+            const teamStats = stats[side];
+            if (!teamStats) continue;
+            const participantId = side === "home" ? local.home_id : local.away_id;
+
+            // Actualizar xG en participant_stats si existe
+            if (teamStats.xg || teamStats.expected_goals) {
+              await query(
+                `UPDATE participant_stats
+                 SET xg = COALESCE($1, xg), xga = COALESCE($2, xga), updated_at = NOW()
+                 WHERE participant_id = $3`,
+                [teamStats.xg || teamStats.expected_goals, teamStats.xga || teamStats.expected_goals_against, participantId]
+              );
+            }
+          }
+        }
+      } catch (e) {
+        if (e.response?.status !== 404) {
+          console.error(`[SYNC BSD Stats] Event ${bsdEventId}:`, e.message);
+        }
+      }
+
+      // ---- H2H ----
+      try {
+        const h2hRes = await axios.get(`${BSD_BASE}/events/${bsdEventId}/h2h/`, {
+          headers,
+          timeout: 10000
+        });
+
+        const h2h = h2hRes.data;
+        if (h2h && h2h.events) {
+          let aWins = 0, bWins = 0, draws = 0, aGoals = 0, bGoals = 0, lastMeeting = null;
+
+          for (const match of h2h.events.slice(0, 10)) {
+            const hg = match.home_score;
+            const ag = match.away_score;
+            if (hg == null || ag == null) continue;
+            aGoals += hg;
+            bGoals += ag;
+            if (hg > ag) aWins++;
+            else if (hg < ag) bWins++;
+            else draws++;
+            if (!lastMeeting || new Date(match.event_date) > new Date(lastMeeting)) {
+              lastMeeting = match.event_date;
+            }
+          }
+
+          const totalMatches = aWins + bWins + draws;
+          if (totalMatches > 0) {
+            await query(
+              `INSERT INTO h2h_stats (participant_a_id, participant_b_id, competition_id, matches_played, a_wins, draws, b_wins, a_goals_for, b_goals_for, last_meeting_at)
+               VALUES ($1, $2, (SELECT competition_id FROM events WHERE id = $3), $4, $5, $6, $7, $8, $9, $10)
+               ON CONFLICT (participant_a_id, participant_b_id, competition_id) DO UPDATE SET
+                 matches_played = EXCLUDED.matches_played,
+                 a_wins = EXCLUDED.a_wins,
+                 draws = EXCLUDED.draws,
+                 b_wins = EXCLUDED.b_wins,
+                 a_goals_for = EXCLUDED.a_goals_for,
+                 b_goals_for = EXCLUDED.b_goals_for,
+                 last_meeting_at = EXCLUDED.last_meeting_at,
+                 updated_at = NOW()`,
+              [local.home_id, local.away_id, local.id, totalMatches, aWins, draws, bWins, aGoals, bGoals, lastMeeting]
+            );
+            totalSynced++;
+          }
+        }
+      } catch (e) {
+        if (e.response?.status !== 404) {
+          console.error(`[SYNC BSD H2H] Event ${bsdEventId}:`, e.message);
+        }
+      }
+
+      // BSD: 100 req/min = 700ms entre requests
+      await sleep(800);
+    } catch (e) {
+      console.error(`[SYNC BSD] Event ${bsdEvent.id}:`, e.message);
+    }
+  }
+
+  return { synced: totalSynced, source: "bsd" };
+}
+
+async function syncInjuriesLineupsFromAPIFootball() {
   const eventsRes = await query(`
     SELECT e.id, e.external_source_id, hp.name as home, hp.id as home_id, ap.name as away, ap.id as away_id, e.scheduled_at
     FROM events e
@@ -376,13 +769,11 @@ async function syncInjuriesAndLineups() {
 
   let totalSynced = 0;
   const headers = {
-    "X-RapidAPI-Key": API_FOOTBALL_KEY,
-    "X-RapidAPI-Host": API_FOOTBALL_HOST
+    "x-apisports-key": API_FOOTBALL_KEY
   };
 
   for (const ev of eventsRes.rows) {
     try {
-      // Buscar fixture_id en API-Football por fecha y equipos
       const dateStr = new Date(ev.scheduled_at).toISOString().split("T")[0];
 
       const fixturesRes = await axios.get(`${API_FOOTBALL_BASE}/fixtures`, {
@@ -397,7 +788,7 @@ async function syncInjuriesAndLineups() {
       if (!fixture) continue;
       const fixtureId = fixture.fixture.id;
 
-      // ---- LESIONES / SUSPENSIONES ----
+      // ---- LESIONES ----
       try {
         const injuriesRes = await axios.get(`${API_FOOTBALL_BASE}/injuries`, {
           headers,
@@ -424,10 +815,10 @@ async function syncInjuriesAndLineups() {
           totalSynced++;
         }
       } catch (e) {
-        console.error(`[SYNC Injuries] Fixture ${fixtureId}:`, e.message);
+        console.error(`[SYNC API-FB Injuries] Fixture ${fixtureId}:`, e.message);
       }
 
-      // ---- ALINEACIONES CONFIRMADAS (si partido live/finished) ----
+      // ---- ALINEACIONES ----
       if (fixture.fixture.status.short !== "NS" && fixture.fixture.status.short !== "TBD") {
         try {
           const lineupsRes = await axios.get(`${API_FOOTBALL_BASE}/fixtures/lineups`, {
@@ -437,20 +828,6 @@ async function syncInjuriesAndLineups() {
 
           for (const lineup of lineupsRes.data.response) {
             const participantId = lineup.team.id === fixture.teams.home.id ? ev.home_id : ev.away_id;
-            const formation = lineup.formation;
-            const startingXI = lineup.startXI.map(p => ({
-              position: p.position,
-              number: p.number,
-              player: p.player.name,
-              grid: p.grid
-            }));
-            const substitutes = lineup.substitutes.map(p => ({
-              position: p.position,
-              number: p.number,
-              player: p.player.name,
-              grid: p.grid
-            }));
-
             await query(
               `INSERT INTO confirmed_lineups (event_id, participant_id, formation, starting_xi, substitutes, confirmed_at, source)
                VALUES ($1, $2, $3, $4, $5, NOW(), 'api_football')
@@ -459,28 +836,32 @@ async function syncInjuriesAndLineups() {
                  starting_xi = EXCLUDED.starting_xi,
                  substitutes = EXCLUDED.substitutes,
                  confirmed_at = NOW()`,
-              [ev.id, participantId, formation, JSON.stringify(startingXI), JSON.stringify(substitutes)]
-            );
-
-            // Actualizar metadata de predicción si existe
-            await query(
-              `UPDATE predictions
-               SET metadata = jsonb_set(
-                 COALESCE(metadata, '{}'),
-                 '{confirmed_lineup}',
-                 $1::jsonb
-               )
-               WHERE event_id = $2`,
-              [JSON.stringify({ formation, startingXI, substitutes }), ev.id]
+              [
+                ev.id,
+                participantId,
+                lineup.formation,
+                JSON.stringify(lineup.startXI.map(p => ({
+                  position: p.position,
+                  number: p.number,
+                  player: p.player.name,
+                  grid: p.grid
+                }))),
+                JSON.stringify(lineup.substitutes.map(p => ({
+                  position: p.position,
+                  number: p.number,
+                  player: p.player.name,
+                  grid: p.grid
+                })))
+              ]
             );
             totalSynced++;
           }
         } catch (e) {
-          console.error(`[SYNC Lineups] Fixture ${fixtureId}:`, e.message);
+          console.error(`[SYNC API-FB Lineups] Fixture ${fixtureId}:`, e.message);
         }
       }
 
-      // ---- H2H (actualizar tabla h2h_stats) ----
+      // ---- H2H ----
       try {
         const h2hRes = await axios.get(`${API_FOOTBALL_BASE}/fixtures/headtohead`, {
           headers,
@@ -520,35 +901,35 @@ async function syncInjuriesAndLineups() {
           totalSynced++;
         }
       } catch (e) {
-        console.error(`[SYNC H2H] Fixture ${fixtureId}:`, e.message);
+        console.error(`[SYNC API-FB H2H] Fixture ${fixtureId}:`, e.message);
       }
 
-      // Rate limit: 1 req/seg en plan gratis
+      // API-Football: 1 req/seg
       await sleep(1100);
     } catch (e) {
-      console.error(`[SYNC API-Football] Event ${ev.id}:`, e.message);
+      console.error(`[SYNC API-FB] Event ${ev.id}:`, e.message);
     }
   }
 
-  return { synced: totalSynced };
+  return { synced: totalSynced, source: "api_football" };
 }
 
-function mapInjuryType(type) {
-  const map = {
-    "Injured": "lesion",
-    "Suspended": "suspension",
-    "Doubtful": "duda",
-    "Unfit": "lesion",
-    "Illness": "enfermedad"
-  };
-  return map[type] || "lesion";
+function mapBSDUnavailableType(type) {
+  if (!type) return "lesion";
+  const s = type.toLowerCase();
+  if (s.includes("injur") || s.includes("lesion")) return "lesion";
+  if (s.includes("suspend")) return "suspension";
+  if (s.includes("doubt")) return "duda";
+  if (s.includes("illness") || s.includes("ill")) return "enfermedad";
+  if (s.includes("knock")) return "lesion";
+  return "lesion";
 }
 
-function mapImpact(severity) {
+function mapBSDImpact(severity) {
   if (!severity) return "media";
   const s = severity.toLowerCase();
-  if (s.includes("severe") || s.includes("long") || s.includes("months")) return "alta";
-  if (s.includes("minor") || s.includes("short") || s.includes("days") || s.includes("doubt")) return "baja";
+  if (s.includes("out") || s.includes("long") || s.includes("month") || s.includes("season")) return "alta";
+  if (s.includes("doubt") || s.includes("minor") || s.includes("short") || s.includes("day") || s.includes("knock")) return "baja";
   return "media";
 }
 
@@ -636,7 +1017,102 @@ function calculateRelevance(text, keywords) {
 }
 
 // ============================================================================
-// 5. ACTUALIZAR ESTADÍSTICAS DE PARTICIPANTES (últimos 5, 10, 15, 20 partidos)
+// 5. SINCRONIZACIÓN CLIMA PARTIDOS (OpenWeatherMap)
+// ============================================================================
+async function syncWeatherForEvents() {
+  if (!OPENWEATHER_KEY) {
+    return { synced: 0, error: "OPENWEATHER_API_KEY no configurada" };
+  }
+
+  // Eventos en próximos 2 días con estadio conocido
+  const eventsRes = await query(`
+    SELECT e.id, e.scheduled_at, hp.name as home, ap.name as away,
+           e.metadata->>'venue' as venue, e.metadata->>'city' as city,
+           e.metadata->>'lat' as lat, e.metadata->>'lon' as lon
+    FROM events e
+    JOIN participants hp ON hp.id = e.home_participant_id
+    JOIN participants ap ON ap.id = e.away_participant_id
+    WHERE e.status = 'scheduled'
+      AND e.scheduled_at BETWEEN NOW() AND NOW() + INTERVAL '2 days'
+    ORDER BY e.scheduled_at ASC
+    LIMIT 30
+  `);
+
+  let totalSynced = 0;
+
+  for (const ev of eventsRes.rows) {
+    try {
+      let lat = ev.lat, lon = ev.lon;
+
+      // Si no hay coords, geocodificar ciudad/estadio
+      if (!lat || !lon) {
+        const queryStr = ev.city || ev.venue || `${ev.home} stadium`;
+        const geoRes = await axios.get(`http://api.openweathermap.org/geo/1.0/direct`, {
+          params: { q: queryStr, limit: 1, appid: OPENWEATHER_KEY }
+        });
+        if (geoRes.data.length > 0) {
+          lat = geoRes.data[0].lat;
+          lon = geoRes.data[0].lon;
+        }
+      }
+
+      if (!lat || !lon) continue;
+
+      // One Call API 4.0 - clima horario para hora del partido
+      const weatherRes = await axios.get(`${OPENWEATHER_BASE}/onecall`, {
+        params: {
+          lat, lon,
+          exclude: "minutely,daily,alerts",
+          units: "metric",
+          appid: OPENWEATHER_KEY
+        }
+      });
+
+      // Encontrar hora del partido
+      const matchTime = Math.floor(new Date(ev.scheduled_at).getTime() / 1000);
+      const hourly = weatherRes.data.hourly || [];
+      const closest = hourly.reduce((prev, curr) =>
+        Math.abs(curr.dt - matchTime) < Math.abs(prev.dt - matchTime) ? curr : prev
+      );
+
+      if (closest) {
+        await query(
+          `UPDATE events
+           SET metadata = jsonb_set(
+             COALESCE(metadata, '{}'),
+             '{weather}',
+             $1::jsonb
+           )
+           WHERE id = $2`,
+          [JSON.stringify({
+            temp: closest.temp,
+            feels_like: closest.feels_like,
+            humidity: closest.humidity,
+            pressure: closest.pressure,
+            wind_speed: closest.wind_speed,
+            wind_deg: closest.wind_deg,
+            weather: closest.weather?.[0]?.main,
+            description: closest.weather?.[0]?.description,
+            clouds: closest.clouds,
+            pop: closest.pop, // probability of precipitation
+            updated_at: new Date().toISOString()
+          }), ev.id]
+        );
+        totalSynced++;
+      }
+
+      // Rate limit: 1,000/day = ~40/hr, usar cada 4 horas = OK
+      await sleep(200);
+    } catch (e) {
+      console.error(`[SYNC Weather] Event ${ev.id}:`, e.message);
+    }
+  }
+
+  return { synced: totalSynced };
+}
+
+// ============================================================================
+// 6. ACTUALIZAR ESTADÍSTICAS DE PARTICIPANTES (últimos 5, 10, 15, 20 partidos)
 // ============================================================================
 async function updateParticipantStats() {
   const sportIdRes = await query("SELECT id FROM sports WHERE code = 'FOOTBALL'");
@@ -790,16 +1266,23 @@ async function generateDailyPredictions() {
 // 7. PROGRAMADOR DE TAREAS (CRON JOBS)
 // ============================================================================
 function startScheduledJobs() {
-  // Cada 30 minutos: cuotas en vivo (The Odds API)
+  // Cada 30 minutos: cuotas BET593 (The Odds API) - 500 credits/mes
   cron.schedule("*/30 * * * *", async () => {
-    console.log("[CRON] Iniciando sync de cuotas...");
+    console.log("[CRON] Iniciando sync de cuotas BET593 (The Odds API)...");
     const result = await syncOddsFromTheOddsAPI();
-    console.log("[CRON] Cuotas sincronizadas:", result);
+    console.log("[CRON] Cuotas BET593:", result);
+  });
+
+  // Cada 15 minutos: cuotas + forecasts BSD (SIN LÍMITE DE CUOTA) - PRINCIPAL
+  cron.schedule("*/15 * * * *", async () => {
+    console.log("[CRON] Iniciando sync odds + forecasts BSD...");
+    const result = await syncOddsAndForecastsFromBSD();
+    console.log("[CRON] BSD odds/forecasts:", result);
   });
 
   // Cada 6 horas: eventos nuevos (Football-Data.org)
   cron.schedule("0 */6 * * *", async () => {
-    console.log("[CRON] Iniciando sync de eventos...");
+    console.log("[CRON] Iniciando sync de eventos (Football-Data)...");
     const result = await syncEventsFromFootballData();
     console.log("[CRON] Eventos sincronizados:", result);
 
@@ -811,11 +1294,18 @@ function startScheduledJobs() {
     }
   });
 
-  // Cada 2 horas: lesiones, alineaciones, H2H (API-Football)
+  // Cada 2 horas: lesiones, alineaciones, H2H, xG (BSD principal, API-Football backup)
   cron.schedule("0 */2 * * *", async () => {
-    console.log("[CRON] Iniciando sync lesiones/alineaciones/H2H...");
+    console.log("[CRON] Iniciando sync lesiones/alineaciones/H2H/xG (BSD)...");
     const result = await syncInjuriesAndLineups();
-    console.log("[CRON] Lesiones/alineaciones:", result);
+    console.log("[CRON] Lesiones/alineaciones/xG:", result);
+  });
+
+  // Cada 4 horas: clima partidos (OpenWeatherMap)
+  cron.schedule("0 */4 * * *", async () => {
+    console.log("[CRON] Iniciando sync clima partidos...");
+    const result = await syncWeatherForEvents();
+    console.log("[CRON] Clima:", result);
   });
 
   // Cada 4 horas: noticias camerino (NewsAPI)
@@ -840,10 +1330,12 @@ function startScheduledJobs() {
   });
 
   console.log("[CRON] ✅ Todos los jobs programados iniciados");
-  console.log("[CRON] - Cuotas: cada 30 min");
-  console.log("[CRON] - Eventos/Stats: cada 6 horas");
-  console.log("[CRON] - Lesiones/Lineups/H2H: cada 2 horas");
-  console.log("[CRON] - Noticias: cada 4 horas");
+  console.log("[CRON] - Cuotas BET593 (The Odds API): cada 30 min");
+  console.log("[CRON] - Odds + Forecasts BSD: cada 15 min (SIN LÍMITE)");
+  console.log("[CRON] - Eventos/Stats (Football-Data): cada 6 horas");
+  console.log("[CRON] - Lesiones/Lineups/H2H/xG (BSD): cada 2 horas");
+  console.log("[CRON] - Clima (OpenWeather): cada 4 horas");
+  console.log("[CRON] - Noticias (NewsAPI): cada 4 horas");
   console.log("[CRON] - Pronósticos: diario 06:00");
   console.log("[CRON] - Resultados: diario 03:00");
 }
@@ -1026,8 +1518,10 @@ module.exports = {
   startScheduledJobs,
   syncEventsFromFootballData,
   syncOddsFromTheOddsAPI,
+  syncOddsAndForecastsFromBSD,
   syncInjuriesAndLineups,
   syncLockerRoomNews,
+  syncWeatherForEvents,
   updateParticipantStats,
   generateDailyPredictions,
   updateFinishedResults,

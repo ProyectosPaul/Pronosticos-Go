@@ -9,9 +9,11 @@ import Performance from "./pages/Performance";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Bankroll from "./pages/Bankroll";
+import Dashboard from "./pages/Dashboard";
 import DemoNotice from "./components/DemoNotice";
 import ErrorBoundary from "./components/ErrorBoundary";
 import NotificationBell from "./components/NotificationBell";
+import BottomNav from "./components/BottomNav";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 
 // ========================================================================
@@ -59,6 +61,61 @@ function AppHeader() {
             <span className="text-white">GO</span>
             <span className="text-gold text-xs font-normal mt-0.5">BY ANGELO & PAUL</span>
           </NavLink>
+
+          <div className="hidden md:flex items-center gap-4">
+            <NavLink
+              to="/dashboard"
+              className={({ isActive }) =>
+                `text-sm font-medium transition-colors ${
+                  isActive ? "text-neon-green" : "text-gray-400 hover:text-white"
+                }`
+              }
+            >
+              Dashboard
+            </NavLink>
+            <NavLink
+              to="/performance"
+              className={({ isActive }) =>
+                `text-sm font-medium transition-colors ${
+                  isActive ? "text-neon-green" : "text-gray-400 hover:text-white"
+                }`
+              }
+            >
+              Rendimiento
+            </NavLink>
+            <NavLink
+              to="/historial"
+              className={({ isActive }) =>
+                `text-sm font-medium transition-colors ${
+                  isActive ? "text-neon-green" : "text-gray-400 hover:text-white"
+                }`
+              }
+            >
+              Historial
+            </NavLink>
+            <NavLink
+              to="/combinadas"
+              className={({ isActive }) =>
+                `text-sm font-medium transition-colors ${
+                  isActive ? "text-neon-green" : "text-gray-400 hover:text-white"
+                }`
+              }
+            >
+              Combinadas
+            </NavLink>
+            {isAuthenticated && (
+              <NavLink
+                to="/bankroll"
+                className={({ isActive }) =>
+                  `text-sm font-medium transition-colors ${
+                    isActive ? "text-neon-green" : "text-gray-400 hover:text-white"
+                  }`
+                }
+              >
+                Bankroll
+              </NavLink>
+            )}
+          </div>
 
           <div className="hidden md:flex items-center gap-1 text-xs text-gray-400 font-mono">
             <span className="w-2 h-2 rounded-full bg-neon-green animate-pulse"></span>
@@ -147,7 +204,7 @@ function AppContent() {
     <div className="min-h-screen bg-black text-white selection:bg-neon-green selection:text-black">
       <AppHeader />
 
-      <main className="container-pro py-8">
+      <main className="container-pro py-6 md:py-8 pb-24 md:pb-8">
         <DemoNotice />
         <ErrorBoundary>
           <Routes>
@@ -169,6 +226,7 @@ function AppContent() {
             <Route path="/combinadas" element={<Combinadas />} />
             <Route path="/fuentes" element={<Sources />} />
             <Route path="/performance" element={<Performance />} />
+            <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/notifications" element={<NotificationBell />} />
 
             {/* Fallback */}
@@ -177,7 +235,7 @@ function AppContent() {
         </ErrorBoundary>
       </main>
 
-      <footer className="border-t border-graphite_border mt-auto py-6">
+      <footer className="border-t border-graphite_border mt-auto py-6 mb-16 md:mb-0">
         <div className="container-pro flex flex-col md:flex-row justify-between items-center gap-4 text-xs text-gray-500">
           <div>PRONÓSTICOS GO — BY ANGELO & PAUL</div>
           <div className="flex gap-4">
@@ -187,6 +245,8 @@ function AppContent() {
           <div>Modo demostración — datos ilustrativos</div>
         </div>
       </footer>
+
+      <BottomNav />
     </div>
   );
 }

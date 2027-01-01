@@ -8,6 +8,7 @@ const {
   getBet593Opportunities,
   getDiscarded,
 } = require("../controllers/predictionsController");
+const eloService = require("../services/eloService");
 const {
   validatePredictionFilters,
   validateEventId,
@@ -62,5 +63,24 @@ router.get("/:id", validateEventId, getPredictionById);
  * Ejecutar motor de IA para generar pronósticos (proceso programado o manual)
  */
 router.post("/generate", validateGeneratePredictions, generatePredictions);
+
+/**
+ * POST /api/predictions/rebuild-elo
+ * Recalcular todos los ratings ELO desde eventos finalizados
+ * Solo admin (via API key)
+ */
+router.post("/rebuild-elo", async (req, res, next) => {
+  try {
+    const result = await eloService.rebuildAllElo();
+    res.json({
+      status: "ok",
+      message: "ELO recalculado",
+      processed: result.processed,
+      rated: result.rated,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 module.exports = router;

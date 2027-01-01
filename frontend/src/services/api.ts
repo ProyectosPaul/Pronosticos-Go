@@ -341,6 +341,15 @@ export const predictionsApi = {
     api.get<Prediction>(`/predictions/${id}`).then((r) => r.data),
   generate: (body?: Record<string, unknown>) =>
     api.post("/predictions/generate", body).then((r) => r.data),
+  // Performance API helpers
+  getPerformanceOverview: (params?: { range?: string; sport?: string; competition?: string; market?: string; confidence_level?: string; model_version?: string }) =>
+    api.get<PerformanceOverview>("/performance/overview", { params }).then((r) => r.data),
+  getPerformanceTimeseries: (params?: { range?: string; sport?: string; competition?: string; market?: string; confidence_level?: string; model_version?: string; granularity?: "daily" | "weekly" }) =>
+    api.get<{ data: TimeSeriesData[] }>("/performance/timeseries", { params }).then((r) => r.data),
+  getPerformanceCalibration: (params?: { range?: string; sport?: string; competition?: string; market?: string; confidence_level?: string; model_version?: string }) =>
+    api.get<CalibrationData>("/performance/calibration", { params }).then((r) => r.data),
+  getModelDrift: (params?: { range?: string }) =>
+    api.get<DriftData>("/performance/model-drift", { params }).then((r) => r.data),
 };
 
 export const statsApi = {
@@ -834,5 +843,98 @@ export const sharpMoneyApi = {
   clv: (bet_odds: number, closing_odds: number, selection?: string, event_id?: string) =>
     api.get<{ event_id?: string; selection?: string; bet_odds: number; closing_odds: number; clv_percent: number; beat_closing_line: boolean; edge_retained_percent: number; interpretation: string }>("/sharp-money/clv", { params: { bet_odds, closing_odds, selection, event_id } }).then((r) => r.data),
 };
+
+// ========================================================================
+// PERFORMANCE API
+// ========================================================================
+
+interface PerformanceOverview {
+  summary: {
+    total_predictions: number;
+    correct_predictions: number;
+    hit_rate_percent: number;
+    total_stake: number;
+    total_profit: number;
+    roi_percent: number;
+    avg_expected_value: number;
+    avg_brier_score: number;
+    avg_log_loss: number;
+    avg_calibration_error: number;
+  };
+  by_sport: Array<{
+    sport: string;
+    total: number;
+    correct: number;
+    hit_rate: number;
+    roi: number;
+    profit: number;
+  }>;
+  by_competition: Array<{
+    competition: string;
+    total: number;
+    correct: number;
+    hit_rate: number;
+    roi: number;
+    profit: number;
+  }>;
+  by_market: Array<{
+    market: string;
+    total: number;
+    correct: number;
+    hit_rate: number;
+    roi: number;
+    profit: number;
+  }>;
+  by_confidence: Array<{
+    confidence_level: string;
+    total: number;
+    correct: number;
+    hit_rate: number;
+    roi: number;
+    profit: number;
+  }>;
+  by_model: Array<{
+    model_version: string;
+    total: number;
+    correct: number;
+    hit_rate: number;
+    roi: number;
+    profit: number;
+  }>;
+}
+
+interface TimeSeriesData {
+  period: string;
+  total_bets: number;
+  correct_bets: number;
+  hit_rate_percent: number;
+  avg_roi: number;
+  total_profit: number;
+  cumulative_roi_percent: number;
+  cumulative_profit: number;
+}
+
+interface CalibrationData {
+  bins: Array<{
+    bin_center: number;
+    predicted_prob: number;
+    actual_freq: number;
+    count: number;
+    calibration_error: number;
+  }>;
+  avg_calibration_error: number;
+  reliability: Array<{ x: number; y: number }>;
+}
+
+interface DriftData {
+  psi: number;
+  ks_statistic: number;
+  drift_detected: boolean;
+  features: Array<{
+    feature: string;
+    psi: number;
+    drift: boolean;
+  }>;
+}
 
 export default api;
