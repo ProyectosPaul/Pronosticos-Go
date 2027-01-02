@@ -319,6 +319,8 @@ router.post("/trigger-sync/:jobName", async (req, res, next) => {
     "sync_predictions": syncService.generateDailyPredictions,
     "sync_results": syncService.updateFinishedResults,
     "sync_stats": syncService.updateParticipantStats,
+    "sync_event_stats": syncService.syncEventStatsFromBSD,
+    "sync_discipline": () => syncService.syncTeamDiscipline(40),
   };
 
   const jobFn = jobMap[jobName];
@@ -389,6 +391,62 @@ router.post("/trigger-sync/:jobName", async (req, res, next) => {
     error: errorMessage,
     triggeredAt: new Date().toISOString(),
   });
+});
+
+/**
+ * POST /api/admin/discipline/warmup
+ * Calienta en segundo plano la disciplina (tarjetas/córners promedio) de
+ * todos los equipos con partidos próximos. Devuelve de inmediato; el
+ * progreso se consulta en GET /api/admin/discipline/status.
+ */
+let disciplineWarmupRunning = false;
+
+router.post("/discipline/warmup", async (req, res, next) => {
+  if (disciplineWarmupRunning) {
+    return res.json({ status: "running", message: "Calentamiento ya en curso" });
+  }
+  disciplineWarmupRunning = true;
+
+  (async () => {
+    let updated = 0;
+    let batches = 0;
+    try {
+      for (let i = 0; i < 60; i++) {
+        const r = await syncService.syncTeamDiscipline(40);
+        updated += r.updated || 0;
+        batches++;
+        if (!r.pending || r.pending === 0) break;
+      }
+      console.log(`[ADMIN] Warmup disciplina terminado: ${updated} equipos en ${batches} lotes`);
+    } catch (e) {
+      console.error("[ADMIN] Error warmup disciplina:", e.message);
+    } finally {
+      disciplineWarmupRunning = false;
+    }
+  })();
+
+  res.json({ status: "started", message: "Calentamiento de disciplina iniciado en segundo plano" });
+});
+
+/**
+ * GET /api/admin/discipline/status
+ */
+router.get("/discipline/status", async (req, res, next) => {
+  try {
+    const r = await query(`
+      SELECT
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (WHERE samples >= 3 AND updated_at > NOW() - INTERVAL '7 days')::int AS fresh
+      FROM team_discipline
+    `);
+    res.json({
+      running: disciplineWarmupRunning,
+      total: r.rows[0].total,
+      fresh: r.rows[0].fresh,
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 /**
