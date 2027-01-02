@@ -333,8 +333,65 @@ async function syncOddsFromTheOddsAPI() {
 
 // ============================================================================
 // 2b. SINCRONIZACIÓN DE CUOTAS Y FORECASTS (BSD v2 - SIN LÍMITE DE CUOTA)
-// Endpoints v2: /events/, /events/{id}/odds/, /predictions/
+// Endpoints v2: /events/, /odds/?event_id=, /predictions/
 // ============================================================================
+
+/**
+ * Mapea una fila de BSD /odds/ a nuestro (market, selection).
+ * Devuelve null para mercados que no soportamos (handicap asiático).
+ *
+ * Notas de diseño:
+ *  - La línea se codifica DENTRO de la selección porque la tabla `odds`
+ *    no tiene columna `line` y la clave única es (evento, fuente, mercado,
+ *    selección). Ej: total_corners / under_11_5
+ *  - over_under_XX se normaliza a over_X_Y para mantener compatibilidad con
+ *    el resto del código (over_2_5, over_1_5, ...).
+ */
+function mapBsdOddsRow(row) {
+  const market = row.market;
+  const outcome = String(row.outcome || "");
+  const lower = outcome.toLowerCase();
+  const line = row.line;
+  const lineToken = line === null || line === undefined
+    ? null
+    : String(line).replace(".", "_");
+
+  switch (market) {
+    case "1x2": {
+      const sel = { HOME: "home", DRAW: "draw", AWAY: "away" }[outcome];
+      return sel ? { market: "1X2", selection: sel } : null;
+    }
+    case "double_chance": {
+      const sel = { "1X": "home_draw", "X2": "draw_away", "12": "home_away" }[outcome];
+      return sel ? { market: "double_chance", selection: sel } : null;
+    }
+    case "draw_no_bet": {
+      const sel = { HOME: "home", AWAY: "away" }[outcome];
+      return sel ? { market: "draw_no_bet", selection: sel } : null;
+    }
+    case "btts": {
+      const sel = { yes: "yes", no: "no" }[lower];
+      return sel ? { market: "btts", selection: sel } : null;
+    }
+    case "over_under_05":
+    case "over_under_15":
+    case "over_under_25":
+    case "over_under_35": {
+      if (lower !== "over" && lower !== "under") return null;
+      const normalized = market.replace("over_under_", "over_");
+      return { market: normalized, selection: lower };
+    }
+    case "total_corners": {
+      if (!lineToken) return null;
+      if (lower !== "over" && lower !== "under") return null;
+      return { market: "total_corners", selection: `${lower}_${lineToken}` };
+    }
+    default:
+      // asian_handicap y demás: fuera
+      return null;
+  }
+}
+
 async function syncOddsAndForecastsFromBSD() {
   if (!BSD_API_KEY) {
     return { synced: 0, error: "BSD_API_KEY no configurada" };
@@ -396,31 +453,34 @@ async function syncOddsAndForecastsFromBSD() {
       }
       matched++;
 
-      // ---- CUOTAS (consensus de mercado) ----
+      // ---- CUOTAS: mercado COMPLETO v2 (/odds/?event_id=) ----
+      // Incluye 1X2, doble oportunidad, sin empate, líneas de goles bajas,
+      // ambos marcan y tiros de esquina (total_corners con su línea).
       try {
-        const oddsRes = await axios.get(`${BSD_BASE}/events/${bsdEvent.id}/odds/`, {
+        const oddsRes = await axios.get(`${BSD_BASE}/odds/`, {
           headers,
-          timeout: 10000
+          params: { event_id: bsdEvent.id, limit: 200 },
+          timeout: 12000
         });
 
-        const odds = oddsRes.data.odds;
-        if (odds) {
+        const rows = oddsRes.data.results || [];
+        if (rows.length > 0) {
           const sourceId = await getOrCreateSource("BSD Consensus");
+          const seen = new Set();
 
-          const oddsMap = [
-            { market: "1X2", selection: "home", value: odds.home_win },
-            { market: "1X2", selection: "draw", value: odds.draw },
-            { market: "1X2", selection: "away", value: odds.away_win },
-            { market: "over_2_5", selection: "over", value: odds.over_25_goals },
-            { market: "over_2_5", selection: "under", value: odds.under_25_goals },
-            { market: "btts", selection: "yes", value: odds.btts_yes },
-            { market: "btts", selection: "no", value: odds.btts_no },
-          ];
+          for (const row of rows) {
+            // Solo consenso (una fila por mercado/selección, sin duplicar casas)
+            if (row.bookmaker_slug && row.bookmaker_slug !== "consensus") continue;
 
-          for (const o of oddsMap) {
-            if (!o.value || o.value === null) continue;
-            const decimalOdds = parseFloat(o.value);
-            if (isNaN(decimalOdds) || decimalOdds <= 1) continue;
+            const mapped = mapBsdOddsRow(row);
+            if (!mapped) continue;
+
+            const key = `${mapped.market}|${mapped.selection}`;
+            if (seen.has(key)) continue;
+
+            const decimalOdds = parseFloat(row.decimal_odds);
+            if (!isFinite(decimalOdds) || decimalOdds <= 1.001) continue;
+            seen.add(key);
 
             const impliedProb = 1 / decimalOdds;
             await query(
@@ -430,9 +490,33 @@ async function syncOddsAndForecastsFromBSD() {
                  decimal_odds = EXCLUDED.decimal_odds,
                  implied_probability = EXCLUDED.implied_probability,
                  observed_at = NOW()`,
-              [localId, sourceId, o.market, o.selection, decimalOdds, impliedProb]
+              [localId, sourceId, mapped.market, mapped.selection, decimalOdds, impliedProb]
             );
             totalOdds++;
+          }
+
+          // Guardar el id BSD del evento para poder consultar stats
+          // (esquinas/tarjetas) cuando termine el partido.
+          await query(
+            `UPDATE events SET metadata = jsonb_set(COALESCE(metadata,'{}'), '{bsd_event_id}', to_jsonb($1::text))
+             WHERE id = $2 AND COALESCE(metadata->>'bsd_event_id','') = ''`,
+            [String(bsdEvent.id), localId]
+          ).catch(() => {});
+
+          // Guardar ids BSD de los equipos (para el modelo de disciplina)
+          if (bsdEvent.home_team_id) {
+            await query(
+              `UPDATE participants SET external_id = $1 WHERE id = (SELECT home_participant_id FROM events WHERE id = $2)
+                 AND external_id IS NULL`,
+              [String(bsdEvent.home_team_id), localId]
+            ).catch(() => {});
+          }
+          if (bsdEvent.away_team_id) {
+            await query(
+              `UPDATE participants SET external_id = $1 WHERE id = (SELECT away_participant_id FROM events WHERE id = $2)
+                 AND external_id IS NULL`,
+              [String(bsdEvent.away_team_id), localId]
+            ).catch(() => {});
           }
         }
       } catch (e) {
@@ -461,17 +545,30 @@ async function syncOddsAndForecastsFromBSD() {
 
     for (const pred of predRes.data.results || []) {
       try {
+        const predDate = new Date(pred.event.event_date);
+        const winFrom = new Date(predDate.getTime() - 2 * 3600000).toISOString();
+        const winTo = new Date(predDate.getTime() + 2 * 3600000).toISOString();
+
         const localRes = await query(
-          `SELECT e.id FROM events e
+          `SELECT e.id, hp.name as home_name, ap.name as away_name FROM events e
            JOIN participants hp ON hp.id = e.home_participant_id
            JOIN participants ap ON ap.id = e.away_participant_id
            WHERE e.external_source_id = $1
-              OR (hp.name = $2 AND ap.name = $3)
-           LIMIT 1`,
-          [`bsd_${pred.event.id}`, pred.event.home_team, pred.event.away_team]
+              OR e.scheduled_at BETWEEN $2 AND $3
+           LIMIT 10`,
+          [`bsd_${pred.event.id}`, winFrom, winTo]
         );
 
-        if (localRes.rows.length === 0) continue;
+        // Fuzzy match por equipos (misma lógica que el sync de cuotas)
+        let localEventId = null;
+        for (const row of localRes.rows) {
+          if (teamsMatch(pred.event.home_team, row.home_name) && teamsMatch(pred.event.away_team, row.away_name)) {
+            localEventId = row.id;
+            break;
+          }
+        }
+
+        if (!localEventId) continue;
 
         await query(
           `UPDATE events
@@ -490,10 +587,16 @@ async function syncOddsAndForecastsFromBSD() {
             over_2_5: pred.markets.over_under?.prob_over_25,
             over_3_5: pred.markets.over_under?.prob_over_35,
             btts_yes: pred.markets.btts?.prob_yes,
+            draw_no_bet_home: pred.markets.draw_no_bet?.prob_home,
+            corners_over_8_5: pred.markets.corners?.prob_over_85,
+            corners_over_9_5: pred.markets.corners?.prob_over_95,
+            corners_over_10_5: pred.markets.corners?.prob_over_105,
+            xg_home: pred.markets.expected_goals?.home,
+            xg_away: pred.markets.expected_goals?.away,
             confidence: pred.model?.confidence,
             model: pred.model?.version,
             recommendations: pred.recommendations
-          }), localRes.rows[0].id]
+          }), localEventId]
         );
         totalForecasts++;
       } catch (e) {
@@ -1425,6 +1528,26 @@ function startScheduledJobs() {
     }
   });
 
+  // Cada 30 minutos: esquinas y tarjetas reales de partidos finalizados (BSD)
+  cron.schedule("20,50 * * * *", async () => {
+    try {
+      const result = await syncEventStatsFromBSD();
+      if (result.updated > 0) console.log("[CRON] Stats partido:", result);
+    } catch (e) {
+      console.error("[CRON] Error stats partido:", e.message);
+    }
+  });
+
+  // Cada día a las 05:10: disciplina de equipo (tarjetas/córners promedio)
+  cron.schedule("10 5 * * *", async () => {
+    try {
+      const result = await syncTeamDiscipline(40);
+      console.log("[CRON] Disciplina de equipos:", result);
+    } catch (e) {
+      console.error("[CRON] Error disciplina:", e.message);
+    }
+  });
+
   console.log("[CRON] ✅ Todos los jobs programados iniciados");
   console.log("[CRON] - Cuotas BET593 (The Odds API): cada 30 min");
   console.log("[CRON] - Odds + Forecasts BSD: cada 15 min (SIN LÍMITE)");
@@ -1434,21 +1557,189 @@ function startScheduledJobs() {
   console.log("[CRON] - Noticias (NewsAPI): cada 4 horas");
   console.log("[CRON] - Pronósticos: diario 06:00");
   console.log("[CRON] - Resultados: diario 03:00");
+  console.log("[CRON] - Stats partido (esquinas/tarjetas): cada 30 min");
+  console.log("[CRON] - Disciplina de equipos: diario 05:10");
+}
+
+// ============================================================================
+// 7a. ESTADÍSTICAS REALES DE PARTIDO (esquinas y tarjetas) desde BSD
+// Guarda en events.metadata los totales reales de córners y tarjetas
+// para poder resolver las selecciones de esos mercados en las combinadas.
+// ============================================================================
+async function syncEventStatsFromBSD() {
+  if (!BSD_API_KEY) return { updated: 0, error: "BSD_API_KEY no configurada" };
+  const headers = { "Authorization": `Token ${BSD_API_KEY}` };
+
+  const pending = await query(`
+    SELECT id, metadata->>'bsd_event_id' as bsd_id
+    FROM events
+    WHERE status = 'finished'
+      AND metadata->>'bsd_event_id' IS NOT NULL
+      AND (metadata->>'corners_total' IS NULL OR metadata->>'yellow_cards_total' IS NULL)
+    ORDER BY scheduled_at DESC
+    LIMIT 40
+  `);
+
+  let updated = 0;
+  for (const ev of pending.rows) {
+    try {
+      const res = await axios.get(`${BSD_BASE}/events/${ev.bsd_id}/stats/`, {
+        headers,
+        timeout: 10000
+      });
+      const st = res.data?.stats || {};
+      const h = st.home || {};
+      const a = st.away || {};
+
+      const patch = {};
+      if (h.corner_kicks !== undefined && a.corner_kicks !== undefined) {
+        const hc = Number(h.corner_kicks) || 0;
+        const ac = Number(a.corner_kicks) || 0;
+        patch.corners_home = hc;
+        patch.corners_away = ac;
+        patch.corners_total = hc + ac;
+      }
+      if (h.yellow_cards !== undefined && a.yellow_cards !== undefined) {
+        const hy = Number(h.yellow_cards) || 0;
+        const ay = Number(a.yellow_cards) || 0;
+        patch.yellow_home = hy;
+        patch.yellow_away = ay;
+        patch.yellow_cards_total = hy + ay;
+      }
+
+      if (Object.keys(patch).length > 0) {
+        await query(
+          `UPDATE events SET metadata = COALESCE(metadata, '{}'::jsonb) || $1::jsonb WHERE id = $2`,
+          [JSON.stringify(patch), ev.id]
+        );
+        updated++;
+      }
+      await sleep(350);
+    } catch (e) {
+      console.error(`[SYNC BSD Stats] Event ${ev.bsd_id}:`, e.message);
+    }
+  }
+
+  if (updated > 0) console.log(`[SYNC BSD Stats] ${updated} partidos con esquinas/tarjetas reales`);
+  return { updated };
+}
+
+// ============================================================================
+// 7b. DISCIPLINA DE EQUIPO (tarjetas y córners promedio por equipo)
+// Base del modelo de "posibles tarjetas" y de mercados de esquinas.
+// ============================================================================
+async function syncTeamDiscipline(batchLimit = 30) {
+  if (!BSD_API_KEY) return { updated: 0, error: "BSD_API_KEY no configurada" };
+  const headers = { "Authorization": `Token ${BSD_API_KEY}` };
+
+  // Equipos con partidos próximos y sin disciplina fresca (7 días)
+  const teamsRes = await query(`
+    SELECT DISTINCT p.id as participant_id, p.external_id
+    FROM events e
+    JOIN participants p ON p.id = e.home_participant_id OR p.id = e.away_participant_id
+    WHERE e.scheduled_at BETWEEN NOW() AND NOW() + INTERVAL '5 days'
+      AND e.status = 'scheduled'
+      AND p.external_id IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM team_discipline d
+        WHERE d.participant_id = p.id
+          AND d.samples >= 3
+          AND d.updated_at > NOW() - INTERVAL '7 days'
+      )
+    LIMIT $1
+  `, [batchLimit]);
+
+  let updated = 0;
+  for (const team of teamsRes.rows) {
+    try {
+      // Últimos partidos finalizados de este equipo
+      const hist = await axios.get(`${BSD_BASE}/events/`, {
+        headers,
+        params: { team_id: team.external_id, status: "finished", limit: 5 },
+        timeout: 12000
+      });
+      const finished = (hist.data.results || []).slice(0, 5);
+      if (finished.length === 0) continue;
+
+      let yellowFor = 0, yellowAgainst = 0, cornersFor = 0, cornersAgainst = 0, samples = 0;
+
+      for (const fe of finished) {
+        const isHome = String(fe.home_team_id) === String(team.external_id);
+        try {
+          const stRes = await axios.get(`${BSD_BASE}/events/${fe.id}/stats/`, {
+            headers,
+            timeout: 10000
+          });
+          const st = stRes.data?.stats || {};
+          const h = st.home || {};
+          const a = st.away || {};
+          if (h.yellow_cards === undefined || a.yellow_cards === undefined) continue;
+
+          const myY = Number(isHome ? h.yellow_cards : a.yellow_cards) || 0;
+          const oppY = Number(isHome ? a.yellow_cards : h.yellow_cards) || 0;
+          const myC = Number(isHome ? h.corner_kicks : a.corner_kicks) || 0;
+          const oppC = Number(isHome ? a.corner_kicks : h.corner_kicks) || 0;
+
+          yellowFor += myY;
+          yellowAgainst += oppY;
+          cornersFor += myC;
+          cornersAgainst += oppC;
+          samples++;
+        } catch (e) {
+          // stats no disponibles para ese partido: se omite
+        }
+        await sleep(250);
+      }
+
+      if (samples === 0) continue;
+
+      await query(
+        `INSERT INTO team_discipline
+           (participant_id, avg_yellow_for, avg_yellow_against, avg_corners_for, avg_corners_against, samples, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,NOW())
+         ON CONFLICT (participant_id) DO UPDATE SET
+           avg_yellow_for = EXCLUDED.avg_yellow_for,
+           avg_yellow_against = EXCLUDED.avg_yellow_against,
+           avg_corners_for = EXCLUDED.avg_corners_for,
+           avg_corners_against = EXCLUDED.avg_corners_against,
+           samples = EXCLUDED.samples,
+           updated_at = NOW()`,
+        [
+          team.participant_id,
+          (yellowFor / samples).toFixed(2),
+          (yellowAgainst / samples).toFixed(2),
+          (cornersFor / samples).toFixed(2),
+          (cornersAgainst / samples).toFixed(2),
+          samples
+        ]
+      );
+      updated++;
+    } catch (e) {
+      console.error(`[SYNC Discipline] Team ${team.external_id}:`, e.message);
+    }
+  }
+
+  if (updated > 0) console.log(`[SYNC Discipline] ${updated} equipos con disciplina actualizada`);
+  return { updated, pending: teamsRes.rows.length };
 }
 
 async function updateFinishedResults() {
   if (!FOOTBALL_DATA_KEY) return { updated: 0, error: "No API key" };
 
-  // Obtener eventos finalizados sin resultado verificado
+  // Buscar eventos cuyo horario ya pasó y aún no tienen resultado verificado.
+  // (El sync de eventos solo importa SCHEDULED, así que el paso a 'finished'
+  //  ocurre aquí al consultar el resultado real en football-data.)
   const eventsRes = await query(`
     SELECT e.id, e.external_source_id, hp.name as home, ap.name as away
     FROM events e
     JOIN participants hp ON hp.id = e.home_participant_id
     JOIN participants ap ON ap.id = e.away_participant_id
-    WHERE e.status = 'finished'
+    WHERE e.scheduled_at < NOW()
+      AND e.status IN ('scheduled', 'live')
       AND NOT EXISTS (SELECT 1 FROM results r WHERE r.event_id = e.id)
       AND e.external_source_id LIKE 'fd_%'
-    LIMIT 50
+    ORDER BY e.scheduled_at ASC
+    LIMIT 30
   `);
 
   let updated = 0;
@@ -1582,6 +1873,8 @@ module.exports = {
   updateParticipantStats,
   generateDailyPredictions,
   updateFinishedResults,
+  syncEventStatsFromBSD,
+  syncTeamDiscipline,
   evaluateValueBetsForRecentEvents,
   // Utilidades para testing manual
   _test: {

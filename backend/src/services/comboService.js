@@ -7,12 +7,15 @@ const { query } = require("../config/database");
 
 // Configuración del motor
 const COMBO_CONFIG = {
-  MIN_PROB_PER_LEG: 85,        // Probabilidad mínima por selección (más estricto)
-  MIN_COMBO_ODDS: 2.0,         // Cuota mínima de la combinada
-  MAX_COMBO_ODDS: 8.0,         // Cuota máxima de la combinada (menos riesgo)
+  MIN_PROB_PER_LEG: 90,        // Probabilidad mínima por selección (>90% por requisito)
+  MIN_COMBO_ODDS: 1.2,         // Cuota mínima de la combinada (coherente con patas >90%)
+  MAX_COMBO_ODDS: 6.0,         // Cuota máxima de la combinada (menos riesgo)
   MIN_LEGS: 2,                 // Mínimo de partidos
-  MAX_LEGS: 3,                 // Máximo de partidos (3 max para mejor prob)
-  MIN_EDGE: 0.10,              // Edge mínimo (10% como decimal)
+  MAX_LEGS: 4,                 // Máximo de partidos
+  MIN_EDGE: -0.02,             // Tolerancia mínima de valor (los modelos pueden quedar
+                               // 2 puntos por debajo del mercado sin perder valor)
+  MIN_MARKETS_PER_COMBO: 2,    // Mercados distintos obligatorios por combinada
+  MIN_NON_1X2_LEGS: 1,         // Patas que NO sean 1X2 (gana/empate)
   KELLY_FRACTION: 0.25,        // Fracción de Kelly (25% = conservador)
   EXCLUDE_HIGH_VARIANCE: true, // Excluir derbies/rivalidades
   REQUIRE_CONFIRMED_LINEUP: false, // Requerir alineación confirmada (opcional)
@@ -31,7 +34,7 @@ const HIGH_VARIANCE_MATCHES = [
 async function generateDailyCombos() {
   console.log("[COMBO] Generando combinadas del día...");
 
-  // 1. Obtener predicciones publicadas con probabilidad ≥ 80%
+  // 1. Obtener predicciones publicadas con probabilidad ≥ 90%
   const predictionsRes = await query(`
     SELECT 
       p.id,
@@ -41,8 +44,7 @@ async function generateDailyCombos() {
       p.estimated_probability,
       p.confidence_level,
       p.expected_value,
-      p.bet593_odds,
-      p.reference_odds,
+      COALESCE(p.bet593_odds, p.reference_odds) as effective_odds,
       p.edge,
       p.uncertainty,
       e.scheduled_at,
@@ -57,88 +59,98 @@ async function generateDailyCombos() {
     JOIN participants ap ON ap.id = e.away_participant_id
     JOIN competitions c ON c.id = e.competition_id
     WHERE p.is_published = true
-      AND p.estimated_probability >= 80
-      AND p.bet593_odds BETWEEN 1.5 AND 3.5
+      AND p.estimated_probability >= ${COMBO_CONFIG.MIN_PROB_PER_LEG}
+      AND COALESCE(p.bet593_odds, p.reference_odds) BETWEEN 1.03 AND ${COMBO_CONFIG.MAX_COMBO_ODDS}
       AND p.edge >= ${COMBO_CONFIG.MIN_EDGE}
       AND e.status = 'scheduled'
       AND e.scheduled_at BETWEEN NOW() AND NOW() + INTERVAL '3 days'
-    ORDER BY p.edge DESC, p.estimated_probability DESC
+    ORDER BY p.estimated_probability DESC, p.edge DESC
   `);
 
   const eligiblePredictions = predictionsRes.rows;
-  console.log(`[COMBO] ${eligiblePredictions.length} predicciones elegibles`);
+  console.log(`[COMBO] ${eligiblePredictions.length} patas elegibles (≥${COMBO_CONFIG.MIN_PROB_PER_LEG}%)`);
 
   if (eligiblePredictions.length < COMBO_CONFIG.MIN_LEGS) {
     return { combos: [], message: "Insufficient predictions for combos" };
   }
 
-  // 2. Agrupar por evento (evitar múltiples selecciones del mismo partido)
+  // 2. Agrupar por evento: una candidata por MERCADO (la de mayor prob.),
+  //    para que las combinadas puedan mezclar mercados distintos.
   const byEvent = {};
   for (const pred of eligiblePredictions) {
-    if (!byEvent[pred.event_id]) {
-      byEvent[pred.event_id] = [];
-    }
-    byEvent[pred.event_id].push(pred);
+    if (!byEvent[pred.event_id]) byEvent[pred.event_id] = [];
+    const list = byEvent[pred.event_id];
+    if (list.some((p) => p.market === pred.market)) continue;
+    list.push(pred);
+    if (list.length >= 3) break;
   }
 
   const eventIds = Object.keys(byEvent);
-  console.log(`[COMBO] ${eventIds.length} eventos únicos`);
+  console.log(`[COMBO] ${eventIds.length} eventos únicos con patas ≥${COMBO_CONFIG.MIN_PROB_PER_LEG}%`);
 
-  // 3. Generar combinaciones (2-4 legs)
+  // 3. Generar combinaciones (2-4 legs) explorando las candidatas de cada evento
   const combos = [];
   const seen = new Set();
+  const MAX_EVAL = 120000;
+  let evaluated = 0;
 
-  // Combinaciones de 2
-  for (let i = 0; i < eventIds.length; i++) {
-    for (let j = i + 1; j < eventIds.length; j++) {
-      const combo = generateCombo([byEvent[eventIds[i]][0], byEvent[eventIds[j]][0]], 2);
-      if (combo && isValidCombo(combo, seen)) {
-        combos.push(combo);
-        seen.add(combo.signature);
-      }
-    }
-  }
+  const tryTuple = (eventIdxs) => {
+    if (evaluated > MAX_EVAL || combos.length > 400) return;
+    const lists = eventIdxs.map((i) => byEvent[eventIds[i]]);
+    const picks = new Array(eventIdxs.length).fill(0);
 
-  // Combinaciones de 3
-  for (let i = 0; i < eventIds.length; i++) {
-    for (let j = i + 1; j < eventIds.length; j++) {
-      for (let k = j + 1; k < eventIds.length; k++) {
-        const combo = generateCombo([
-          byEvent[eventIds[i]][0],
-          byEvent[eventIds[j]][0],
-          byEvent[eventIds[k]][0]
-        ], 3);
+    const recurse = (depth) => {
+      if (evaluated > MAX_EVAL || combos.length > 400) return;
+      if (depth === eventIdxs.length) {
+        evaluated++;
+        const legs = picks.map((ci, k) => lists[k][ci]);
+        const combo = generateCombo(legs, legs.length);
         if (combo && isValidCombo(combo, seen)) {
           combos.push(combo);
           seen.add(combo.signature);
         }
+        return;
+      }
+      for (let ci = 0; ci < lists[depth].length; ci++) {
+        picks[depth] = ci;
+        recurse(depth + 1);
+      }
+    };
+    recurse(0);
+  };
+
+  const limit = (n) => Math.min(eventIds.length, n);
+
+  // Combinaciones de 2
+  for (let i = 0; i < limit(30); i++) {
+    for (let j = i + 1; j < limit(30); j++) {
+      tryTuple([i, j]);
+    }
+  }
+
+  // Combinaciones de 3
+  for (let i = 0; i < limit(22); i++) {
+    for (let j = i + 1; j < limit(22); j++) {
+      for (let k = j + 1; k < limit(22); k++) {
+        tryTuple([i, j, k]);
       }
     }
   }
 
-  // Combinaciones de 4 (solo si hay muchas predicciones)
-  if (eventIds.length >= 8) {
-    for (let i = 0; i < eventIds.length - 3; i++) {
-      for (let j = i + 1; j < eventIds.length - 2; j++) {
-        for (let k = j + 1; k < eventIds.length - 1; k++) {
-          for (let l = k + 1; l < eventIds.length; l++) {
-            const combo = generateCombo([
-              byEvent[eventIds[i]][0],
-              byEvent[eventIds[j]][0],
-              byEvent[eventIds[k]][0],
-              byEvent[eventIds[l]][0]
-            ], 4);
-            if (combo && isValidCombo(combo, seen)) {
-              combos.push(combo);
-              seen.add(combo.signature);
-            }
+  // Combinaciones de 4 (solo si hay muchos eventos)
+  if (eventIds.length >= 6) {
+    for (let i = 0; i < limit(14); i++) {
+      for (let j = i + 1; j < limit(14); j++) {
+        for (let k = j + 1; k < limit(14); k++) {
+          for (let l = k + 1; l < limit(14); l++) {
+            tryTuple([i, j, k, l]);
           }
         }
       }
     }
   }
 
-  // 4. Ordenar por score (combinación de probabilidad y cuota)
+  // 4. Ordenar por score (probabilidad, cuota, valor y DIVERSIDAD de mercados)
   combos.sort((a, b) => b.score - a.score);
 
   // 5. Tomar top 10 combinaciones
@@ -147,7 +159,7 @@ async function generateDailyCombos() {
   // 6. Guardar en BD
   await saveCombos(topCombos);
 
-  console.log(`[COMBO] ${topCombos.length} combinaciones generadas`);
+  console.log(`[COMBO] ${topCombos.length} combinaciones generadas (${evaluated} evaluadas)`);
   return { combos: topCombos, total: combos.length };
 }
 
@@ -179,7 +191,7 @@ function generateCombo(predictions, numLegs) {
   let totalUncertainty = 0;
 
   for (const pred of predictions) {
-    const odds = parseFloat(pred.bet593_odds);
+    const odds = parseFloat(pred.effective_odds);
     const prob = parseFloat(pred.estimated_probability) / 100;
     const edge = parseFloat(pred.edge);
     const uncertainty = parseFloat(pred.uncertainty);
@@ -199,10 +211,18 @@ function generateCombo(predictions, numLegs) {
     return null;
   }
 
-  // Calcular score (balance entre probabilidad y cuota)
+  // Calcular score (balance entre probabilidad, cuota, valor y diversidad)
   const avgEdge = totalEdge / numLegs;
   const avgUncertainty = totalUncertainty / numLegs;
-  const score = (totalProb * 100) * 0.4 + (totalOdds * 10) * 0.3 + avgEdge * 0.2 - avgUncertainty * 0.1;
+  const distinctMarkets = new Set(predictions.map((p) => p.market)).size;
+  const non1x2 = predictions.filter((p) => p.market !== "1X2").length;
+  const score =
+    (totalProb * 100) * 0.4 +
+    (totalOdds * 10) * 0.3 +
+    avgEdge * 0.2 -
+    avgUncertainty * 0.1 +
+    distinctMarkets * 4 +
+    non1x2 * 2;
 
   // Calcular stake sugerido (Kelly Criterion)
   const kellyStake = calculateKellyStake(totalOdds, totalProb * 100);
@@ -211,7 +231,12 @@ function generateCombo(predictions, numLegs) {
   const justification = generateComboJustification(predictions, totalOdds, totalProb * 100);
 
   return {
-    signature: predictions.map(p => p.event_id).sort().join("-"),
+    // Firma con mercado y selección: dos combinadas sobre los mismos partidos
+    // pero con mercados distintos son combinadas distintas.
+    signature: predictions
+      .map((p) => `${p.event_id}:${p.market}:${p.selection}`)
+      .sort()
+      .join("|"),
     legs: predictions.map(p => ({
       prediction_id: p.id,
       event_id: p.event_id,
@@ -222,7 +247,7 @@ function generateCombo(predictions, numLegs) {
       market: p.market,
       selection: p.selection,
       probability: parseFloat(p.estimated_probability),
-      odds: parseFloat(p.bet593_odds),
+      odds: parseFloat(p.effective_odds),
       edge: parseFloat(p.edge),
       confidence: p.confidence_level
     })),
@@ -250,6 +275,12 @@ function isValidCombo(combo, seen) {
   // Verificar que todas las patas sean de eventos diferentes
   const eventIds = new Set(combo.legs.map(l => l.event_id));
   if (eventIds.size !== combo.num_legs) return false;
+
+  // DIVERSIDAD: al menos N mercados distintos y ninguna combinada puramente 1X2
+  const markets = new Set(combo.legs.map((l) => l.market));
+  if (markets.size < COMBO_CONFIG.MIN_MARKETS_PER_COMBO) return false;
+  const non1x2 = combo.legs.filter((l) => l.market !== "1X2").length;
+  if (non1x2 < COMBO_CONFIG.MIN_NON_1X2_LEGS) return false;
 
   // Verificar horarios (no solaparse si es posible)
   const times = combo.legs.map(l => new Date(l.scheduled_at).getTime());
@@ -307,16 +338,22 @@ function generateComboJustification(predictions, totalOdds, totalProb) {
   
   for (const pred of predictions) {
     const selText = getSelectionText(pred.selection, pred.market);
-    lines.push(`  • ${pred.home_team} vs ${pred.away_team} — ${selText} (${parseFloat(pred.estimated_probability).toFixed(1)}% @ ${parseFloat(pred.bet593_odds).toFixed(2)})`);
+    const marketName = MARKET_NAMES[pred.market] || pred.market;
+    lines.push(
+      `  • [${marketName}] ${pred.home_team} vs ${pred.away_team} — ${selText} (${parseFloat(pred.estimated_probability).toFixed(1)}% @ ${parseFloat(pred.effective_odds).toFixed(2)})`
+    );
   }
-  
+
+  const markets = [...new Set(predictions.map((p) => MARKET_NAMES[p.market] || p.market))];
+
   lines.push("");
   lines.push("✅ FILTROS APLICADOS:");
-  lines.push("  • Probabilidad mínima 75% por selección");
-  lines.push("  • Value bet edge ≥ 12%");
+  lines.push(`  • Probabilidad mínima ${COMBO_CONFIG.MIN_PROB_PER_LEG}% por selección`);
+  lines.push(`  • Mínimo ${COMBO_CONFIG.MIN_MARKETS_PER_COMBO} mercados distintos (${markets.join(", ")})`);
+  lines.push(`  • Al menos ${COMBO_CONFIG.MIN_NON_1X2_LEGS} pata que no sea 1X2`);
   lines.push("  • Sin derbies/rivalidades");
   lines.push("  • Cuota en rango eficiente");
-  
+
   return lines.join("\n");
 }
 
@@ -324,17 +361,63 @@ function generateComboJustification(predictions, totalOdds, totalProb) {
 // TEXTO DE SELECCIÓN
 // ============================================================================
 function getSelectionText(selection, market) {
+  // Tiros de esquina: selección codifica la línea (over_7_5 / under_11_5)
+  if (market === "total_corners") {
+    const m = /^(over|under)_([0-9]+(?:_[0-9]+)?)$/.exec(selection);
+    if (m) {
+      const line = m[2].replace("_", ".");
+      return m[1] === "over"
+        ? `Más de ${line} tiros de esquina`
+        : `Menos de ${line} tiros de esquina`;
+    }
+  }
+
+  // Tarjetas: selección codifica la línea
+  if (market === "cards") {
+    const m = /^(over|under)_([0-9]+(?:_[0-9]+)?)$/.exec(selection);
+    if (m) {
+      const line = m[2].replace("_", ".");
+      return m[1] === "over"
+        ? `Más de ${line} tarjetas amarillas`
+        : `Menos de ${line} tarjetas amarillas`;
+    }
+  }
+
+  // Totales de goles: la línea vive en el nombre del mercado
+  if (market && /^over_\d+_\d+$/.test(market) && (selection === "over" || selection === "under")) {
+    const line = market.replace("over_", "").replace("_", ".");
+    return selection === "over" ? `Más de ${line} goles` : `Menos de ${line} goles`;
+  }
+
   const map = {
     "home": "Gana local",
     "away": "Gana visitante",
     "draw": "Empate",
+    "home_draw": "Doble oportunidad: local o empate (1X)",
+    "draw_away": "Doble oportunidad: empate o visitante (X2)",
+    "home_away": "Sin empate (12)",
     "over": "Más de 2.5 goles",
     "under": "Menos de 2.5 goles",
+    "yes": "Ambos marcan",
+    "no": "No ambos marcan",
     "btts_yes": "Ambos marcan",
     "btts_no": "No ambos marcan"
   };
   return map[selection] || selection;
 }
+
+const MARKET_NAMES = {
+  "1X2": "1X2",
+  double_chance: "Doble oportunidad",
+  draw_no_bet: "Sin empate",
+  btts: "Ambos marcan",
+  over_0_5: "Total goles",
+  over_1_5: "Total goles",
+  over_2_5: "Total goles",
+  over_3_5: "Total goles",
+  total_corners: "Tiros de esquina",
+  cards: "Tarjetas",
+};
 
 // ============================================================================
 // GUARDAR COMBINACIONES EN BD
@@ -425,17 +508,19 @@ async function evaluateComboResults() {
   let evaluated = 0;
   let won = 0;
   let lost = 0;
+  let pending = 0;
 
   for (const combo of result.rows) {
     const legs = typeof combo.legs === 'string' ? JSON.parse(combo.legs) : combo.legs;
     
-    // Verificar si todos los eventos terminaron
+    // Verificar si todos los eventos terminaron y son resolubles
     let allFinished = true;
     let allWon = true;
+    let unresolved = false;
 
     for (const leg of legs) {
       const eventRes = await query(`
-        SELECT status, metadata->>'result' as result
+        SELECT status, home_score, away_score, metadata
         FROM events WHERE id = $1
       `, [leg.event_id]);
 
@@ -445,66 +530,128 @@ async function evaluateComboResults() {
         break;
       }
 
-      // Verificar si la selección ganó
+      // Verificar si la selección ganó (null = dato aún no disponible,
+      // p. ej. córners/tarjetas pendientes de sincronizar)
       const selectionWon = await checkSelectionWon(leg, event);
+      if (selectionWon === null) {
+        unresolved = true;
+        break;
+      }
       if (!selectionWon) {
         allWon = false;
       }
     }
 
-    if (allFinished) {
-      const newStatus = allWon ? "won" : "lost";
-      
-      await query(`
-        UPDATE combos 
-        SET status = $1, evaluated_at = NOW(), result = $2
-        WHERE id = $3
-      `, [newStatus, allWon ? "ganada" : "perdida", combo.id]);
+    if (!allFinished) continue;
 
-      evaluated++;
-      if (allWon) won++;
-      else lost++;
+    if (unresolved) {
+      pending++;
+      continue;
     }
+
+    const newStatus = allWon ? "won" : "lost";
+
+    await query(`
+      UPDATE combos 
+      SET status = $1, evaluated_at = NOW(), result = $2
+      WHERE id = $3
+    `, [newStatus, allWon ? "ganada" : "perdida", combo.id]);
+
+    evaluated++;
+    if (allWon) won++;
+    else lost++;
   }
 
-  console.log(`[COMBO] ${evaluated} evaluadas: ${won} ganadas, ${lost} perdidas`);
-  return { evaluated, won, lost };
+  console.log(`[COMBO] ${evaluated} evaluadas: ${won} ganadas, ${lost} perdidas, ${pending} pendientes de datos`);
+  return { evaluated, won, lost, pending };
 }
 
 // ============================================================================
 // VERIFICAR SI UNA SELECCIÓN GANÓ
+// Devuelve true / false, o null cuando el dato real aún no está disponible.
 // ============================================================================
 async function checkSelectionWon(leg, event) {
   const eventRes = await query(`
-    SELECT metadata->>'home_score' as home_score,
-           metadata->>'away_score' as away_score,
-           metadata->>'result' as result
+    SELECT home_score, away_score, metadata
     FROM events WHERE id = $1
   `, [leg.event_id]);
 
   const eventData = eventRes.rows[0];
-  if (!eventData) return false;
+  if (!eventData) return null;
 
-  const homeScore = parseInt(eventData.home_score) || 0;
-  const awayScore = parseInt(eventData.away_score) || 0;
+  const h = eventData.home_score;
+  const a = eventData.away_score;
+  const md =
+    typeof eventData.metadata === "string"
+      ? JSON.parse(eventData.metadata || "{}")
+      : eventData.metadata || {};
 
-  switch (leg.selection) {
-    case "home":
-      return homeScore > awayScore;
-    case "away":
-      return awayScore > homeScore;
-    case "draw":
-      return homeScore === awayScore;
-    case "over":
-      return (homeScore + awayScore) > 2.5;
-    case "under":
-      return (homeScore + awayScore) < 2.5;
-    case "btts_yes":
-      return homeScore > 0 && awayScore > 0;
-    case "btts_no":
-      return homeScore === 0 || awayScore === 0;
+  const hasScore = h !== null && h !== undefined && a !== null && a !== undefined;
+  const goals = hasScore ? Number(h) + Number(a) : null;
+
+  const lineOf = (sel) => {
+    const m = /^(?:over|under)_([0-9]+(?:_[0-9]+)?)$/.exec(sel || "");
+    return m ? parseFloat(m[1].replace("_", ".")) : null;
+  };
+
+  switch (leg.market) {
+    case "1X2": {
+      if (!hasScore) return null;
+      if (leg.selection === "home") return Number(h) > Number(a);
+      if (leg.selection === "away") return Number(a) > Number(h);
+      if (leg.selection === "draw") return Number(h) === Number(a);
+      return null;
+    }
+    case "double_chance": {
+      if (!hasScore) return null;
+      if (leg.selection === "home_draw") return Number(h) >= Number(a);
+      if (leg.selection === "draw_away") return Number(a) >= Number(h);
+      if (leg.selection === "home_away") return Number(h) !== Number(a);
+      return null;
+    }
+    case "draw_no_bet": {
+      // En empate se devuelve la pata: no pierde la combinada
+      if (!hasScore) return null;
+      if (leg.selection === "home") return Number(h) >= Number(a);
+      if (leg.selection === "away") return Number(a) >= Number(h);
+      return null;
+    }
+    case "btts": {
+      if (!hasScore) return null;
+      if (leg.selection === "yes") return Number(h) > 0 && Number(a) > 0;
+      if (leg.selection === "no") return Number(h) === 0 || Number(a) === 0;
+      return null;
+    }
+    case "over_0_5":
+    case "over_1_5":
+    case "over_2_5":
+    case "over_3_5": {
+      if (!hasScore) return null;
+      const line = parseFloat(leg.market.replace("over_", "").replace("_", "."));
+      if (leg.selection === "over") return goals > line;
+      if (leg.selection === "under") return goals < line;
+      return null;
+    }
+    case "total_corners": {
+      const total = md.corners_total;
+      if (total === null || total === undefined) return null;
+      const line = lineOf(leg.selection);
+      if (line === null) return null;
+      return leg.selection.startsWith("over")
+        ? Number(total) > line
+        : Number(total) < line;
+    }
+    case "cards": {
+      const total = md.yellow_cards_total;
+      if (total === null || total === undefined) return null;
+      const line = lineOf(leg.selection);
+      if (line === null) return null;
+      return leg.selection.startsWith("over")
+        ? Number(total) > line
+        : Number(total) < line;
+    }
     default:
-      return false;
+      return null;
   }
 }
 

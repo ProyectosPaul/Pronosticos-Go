@@ -3,7 +3,7 @@
  * Manejo de autenticación: login, register, logout, refresh, persistencia
  */
 
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef, ReactNode } from "react";
 import api, { Paginated } from "../services/api";
 
 interface User {

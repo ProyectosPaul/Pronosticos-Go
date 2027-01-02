@@ -330,6 +330,9 @@ function getMarketEmoji(market) {
   if (market === "1X2") return "⚽";
   if (market.includes("over") || market.includes("under")) return "📊";
   if (market === "btts") return "🥅";
+  if (market === "total_corners") return "🚩";
+  if (market === "cards") return "🟨";
+  if (market === "double_chance" || market === "draw_no_bet") return "🔀";
   return "🎯";
 }
 
@@ -339,13 +342,19 @@ function getMarketEmoji(market) {
 function formatMarketName(market) {
   const map = {
     "1X2": "1X2",
-    "over_2_5": "Over 2.5",
-    "under_2_5": "Under 2.5",
-    "btts": "BTTS",
+    "over_0_5": "Over 0.5",
     "over_1_5": "Over 1.5",
-    "under_1_5": "Under 1.5",
+    "over_2_5": "Over 2.5",
     "over_3_5": "Over 3.5",
+    "under_0_5": "Under 0.5",
+    "under_1_5": "Under 1.5",
+    "under_2_5": "Under 2.5",
     "under_3_5": "Under 3.5",
+    "btts": "BTTS",
+    "double_chance": "Doble oportunidad",
+    "draw_no_bet": "Sin empate",
+    "total_corners": "Córners",
+    "cards": "Tarjetas",
   };
   return map[market] || market;
 }
@@ -354,13 +363,36 @@ function formatMarketName(market) {
  * Formatea nombre de selección
  */
 function formatSelectionName(selection, market) {
+  const lineOf = (s) => {
+    const m = /^(?:over|under)_([0-9]+(?:_[0-9]+)?)$/.exec(s || "");
+    return m ? { side: /^(?:over)/.test(s) ? "over" : "under", line: m[1].replace("_", ".") } : null;
+  };
+
   if (market === "1X2") {
     const map = { home: "Local (1)", draw: "Empate (X)", away: "Visitante (2)" };
     return map[selection] || selection;
   }
+  if (market === "double_chance") {
+    const map = { home_draw: "1X", draw_away: "X2", home_away: "12" };
+    return map[selection] || selection;
+  }
+  if (market === "draw_no_bet") {
+    return selection === "home" ? "Local sin empate" : "Visitante sin empate";
+  }
+  if (market === "total_corners" || market === "cards") {
+    const l = lineOf(selection);
+    if (l) {
+      const label = market === "cards" ? "tarjetas" : "córners";
+      return l.side === "over" ? `Más de ${l.line} ${label}` : `Menos de ${l.line} ${label}`;
+    }
+  }
+  if (market && /^over_\d+_\d+$/.test(market)) {
+    const line = market.replace("over_", "").replace("_", ".");
+    return selection === "over" ? `Más de ${line} goles` : `Menos de ${line} goles`;
+  }
+  if (market === "btts") return selection === "yes" ? "Sí" : "No";
   if (market.includes("over")) return "Over";
   if (market.includes("under")) return "Under";
-  if (market === "btts") return selection === "yes" ? "Sí" : "No";
   return selection;
 }
 

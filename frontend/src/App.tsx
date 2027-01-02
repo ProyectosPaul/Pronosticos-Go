@@ -1,5 +1,5 @@
 import { BrowserRouter, Routes, Route, NavLink, Navigate, useLocation } from "react-router-dom";
-import { useEffect, useState, memo } from "react";
+import { useEffect, useState } from "react";
 import Home from "./pages/Home";
 import MatchDetail from "./pages/MatchDetail";
 import History from "./pages/History";
@@ -15,9 +15,6 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import NotificationBell from "./components/NotificationBell";
 import BottomNav from "./components/BottomNav";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
-
-// Stable wrapper for Combos to prevent remounting
-const CombosRoute = memo(() => <Combos />);
 
 // ========================================================================
 // COMPONENTES AUXILIARES - Renderizados dentro de AuthProvider
@@ -217,7 +214,7 @@ function AppContent() {
             <Route path="/" element={<Home />} />
             <Route path="/partido/:id" element={<MatchDetail />} />
             <Route path="/historial" element={<History />} />
-            <Route path="/combinadas" element={<CombosRoute />} />
+            <Route path="/combinadas" element={<Combos />} />
             <Route path="/fuentes" element={<Sources />} />
             <Route path="/performance" element={<Performance />} />
             <Route path="/dashboard" element={<Dashboard />} />

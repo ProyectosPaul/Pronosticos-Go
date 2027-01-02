@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, memo } from "react";
+import { useState, useEffect } from "react";
 import { combosApi } from "../services/api";
 
 interface ComboLeg {
@@ -44,15 +44,67 @@ interface ComboStats {
   avg_stake: string;
 }
 
+const marketNames: Record<string, string> = {
+  "1X2": "1X2",
+  double_chance: "Doble oportunidad",
+  draw_no_bet: "Sin empate",
+  btts: "Ambos marcan",
+  over_0_5: "Total goles",
+  over_1_5: "Total goles",
+  over_2_5: "Total goles",
+  over_3_5: "Total goles",
+  total_corners: "Córners",
+  cards: "Tarjetas",
+};
+
+const marketIcons: Record<string, string> = {
+  "1X2": "⚽",
+  double_chance: "🔀",
+  draw_no_bet: "↩️",
+  btts: "🥅",
+  total_corners: "🚩",
+  cards: "🟨",
+};
+
 const selectionText: Record<string, string> = {
   home: "Gana local",
   away: "Gana visitante",
   draw: "Empate",
+  home_draw: "Local o empate (1X)",
+  draw_away: "Empate o visitante (X2)",
+  home_away: "Sin empate (12)",
   over: "Más de 2.5 goles",
   under: "Menos de 2.5 goles",
+  yes: "Sí",
+  no: "No",
   btts_yes: "Ambos marcan",
   btts_no: "No ambos marcan",
 };
+
+/** Etiqueta legible de una pata, según su mercado. */
+function legLabel(leg: { market: string; selection: string }): string {
+  const { market, selection } = leg;
+
+  const parseLine = (s: string) => {
+    const m = /^(over|under)_([0-9]+(?:_[0-9]+)?)$/.exec(s);
+    return m ? { side: m[1], line: m[2].replace("_", ".") } : null;
+  };
+
+  if (market === "total_corners" || market === "cards") {
+    const l = parseLine(selection);
+    if (l) {
+      const noun = market === "cards" ? "tarjetas amarillas" : "tiros de esquina";
+      return l.side === "over" ? `Más de ${l.line} ${noun}` : `Menos de ${l.line} ${noun}`;
+    }
+  }
+
+  if (/^over_\d+_\d+$/.test(market) && (selection === "over" || selection === "under")) {
+    const line = market.replace("over_", "").replace("_", ".");
+    return selection === "over" ? `Más de ${line} goles` : `Menos de ${line} goles`;
+  }
+
+  return selectionText[selection] || selection;
+}
 
 const riskColors: Record<string, string> = {
   bajo: "bg-green-500/20 text-green-400",
@@ -74,7 +126,6 @@ const statusText: Record<string, string> = {
 };
 
 function Combos() {
-  const instanceId = useRef(Math.random().toString(36).substr(2, 9));
   const [combos, setCombos] = useState<Combo[]>([]);
   const [stats, setStats] = useState<ComboStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -82,18 +133,11 @@ function Combos() {
   const [tab, setTab] = useState<"active" | "history">("active");
   const [history, setHistory] = useState<Combo[]>([]);
 
-  console.log(`[Combos:${instanceId.current}] Render, loading:`, loading, "combos:", combos.length, "stats:", stats);
-
   useEffect(() => {
-    console.log(`[Combos:${instanceId.current}] useEffect running`);
     loadData();
-    return () => {
-      console.log(`[Combos:${instanceId.current}] useEffect CLEANUP - unmounting!`);
-    };
   }, []);
 
   const loadData = async () => {
-    console.log("[Combos] loadData called");
     // Only show loading if we don't have data yet
     if (combos.length === 0 && !stats) {
       setLoading(true);
@@ -103,13 +147,11 @@ function Combos() {
         combosApi.getActive(),
         combosApi.getStats(),
       ]);
-      console.log("[Combos] API response:", { combosCount: combosRes.combos?.length, stats: statsRes });
       setCombos(combosRes.combos || []);
       setStats(statsRes);
     } catch (error) {
       console.error("[Combos] Error loading combos:", error);
     } finally {
-      console.log("[Combos] Setting loading to false");
       setLoading(false);
     }
   };
@@ -166,9 +208,6 @@ function Combos() {
       </div>
     );
   }
-
-  // Debug: show state when not loading
-  console.log("[Combos] Rendering content, combos:", combos.length, "stats:", stats);
 
   return (
     <div className="min-h-screen bg-black text-white p-4 pb-20">
@@ -348,8 +387,11 @@ function ComboCard({ combo, rank, showResult }: { combo: Combo; rank?: number; s
                 <div className="text-xs text-gray-500">{leg.competition}</div>
               </div>
               <div className="text-right ml-4">
+                <div className="text-xs text-gray-400 mb-0.5">
+                  {marketIcons[leg.market] || "🎯"} {marketNames[leg.market] || leg.market}
+                </div>
                 <div className="text-sm font-medium text-green-400">
-                  {selectionText[leg.selection] || leg.selection}
+                  {legLabel(leg)}
                 </div>
                 <div className="text-xs text-gray-500">
                   {leg.probability}% @ {leg.odds}
@@ -400,4 +442,4 @@ function ComboCard({ combo, rank, showResult }: { combo: Combo; rank?: number; s
   );
 }
 
-export default memo(Combos);
+export default Combos;

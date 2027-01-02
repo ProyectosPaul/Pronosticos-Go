@@ -26,7 +26,8 @@ async function evaluateFinishedPredictions() {
       p.edge,
       r.home_score,
       r.away_score,
-      e.scheduled_at
+      e.scheduled_at,
+      e.metadata
     FROM predictions p
     JOIN events e ON e.id = p.event_id
     JOIN results r ON r.event_id = e.id
@@ -52,7 +53,9 @@ async function evaluateFinishedPredictions() {
       const isCorrect = resolveWinner(pred);
       if (isCorrect === null) continue; // mercado no resoluble con el resultado
 
-      const odds = parseFloat(pred.bet593_odds) || 2.0;
+      // Cuota real (BET593 si existe, si no la referencia del mercado)
+      const odds =
+        parseFloat(pred.bet593_odds) || parseFloat(pred.reference_odds) || 1.5;
       const stake = 1;
       // Profit: ganancia neta de 1 unidad apostada
       const profit = isCorrect ? +(odds - 1).toFixed(4) : -stake;
@@ -95,36 +98,113 @@ async function evaluateFinishedPredictions() {
 function resolveWinner(pred) {
   const home = parseInt(pred.home_score, 10);
   const away = parseInt(pred.away_score, 10);
-  if (Number.isNaN(home) || Number.isNaN(away)) return null;
+  const hasScore = !Number.isNaN(home) && !Number.isNaN(away);
 
-  const sel = String(pred.selection || "").toLowerCase();
-  const market = String(pred.market || "").toLowerCase();
+  const sel = String(pred.selection || "");
+  const market = String(pred.market || "");
+  const md =
+    typeof pred.metadata === "string"
+      ? JSON.parse(pred.metadata || "{}")
+      : pred.metadata || {};
 
-  // 1X2 / resultado exacto
-  if (market.includes("1x2") || market === "result" || ["home", "away", "draw", "1", "x", "2", "home_win", "away_win", "draw"].includes(sel)) {
-    if (["home", "1", "home_win"].includes(sel)) return home > away;
-    if (["away", "2", "away_win"].includes(sel)) return away > home;
-    if (["draw", "x"].includes(sel)) return home === away;
+  const lineOf = (s) => {
+    const m = /^(?:over|under)_([0-9]+(?:_[0-9]+)?)$/.exec(s || "");
+    return m ? parseFloat(m[1].replace("_", ".")) : null;
+  };
+
+  // ---- Mercados soportados explícitamente ----
+  switch (market) {
+    case "1X2": {
+      if (!hasScore) return null;
+      if (sel === "home") return home > away;
+      if (sel === "away") return away > home;
+      if (sel === "draw") return home === away;
+      return null;
+    }
+    case "double_chance": {
+      if (!hasScore) return null;
+      if (sel === "home_draw") return home >= away;
+      if (sel === "draw_away") return away >= home;
+      if (sel === "home_away") return home !== away;
+      return null;
+    }
+    case "draw_no_bet": {
+      // Empate = devolución de la pata: no pierde
+      if (!hasScore) return null;
+      if (sel === "home") return home >= away;
+      if (sel === "away") return away >= home;
+      return null;
+    }
+    case "btts": {
+      if (!hasScore) return null;
+      const yes = home > 0 && away > 0;
+      return sel === "yes" ? yes : sel === "no" ? !yes : null;
+    }
+    case "over_0_5":
+    case "over_1_5":
+    case "over_2_5":
+    case "over_3_5": {
+      if (!hasScore) return null;
+      const line = parseFloat(market.replace("over_", "").replace("_", "."));
+      const total = home + away;
+      return sel === "over" ? total > line : total < line;
+    }
+    case "total_corners": {
+      const total = md.corners_total;
+      if (total === null || total === undefined) return null;
+      const line = lineOf(sel);
+      if (line === null) return null;
+      return sel.startsWith("over") ? Number(total) > line : Number(total) < line;
+    }
+    case "cards": {
+      const total = md.yellow_cards_total;
+      if (total === null || total === undefined) return null;
+      const line = lineOf(sel);
+      if (line === null) return null;
+      return sel.startsWith("over") ? Number(total) > line : Number(total) < line;
+    }
+    default:
+      break;
+  }
+
+  // ---- Compatibilidad con mercados heredados ----
+  if (!hasScore) return null;
+  const lowerSel = sel.toLowerCase();
+  const lowerMarket = market.toLowerCase();
+
+  if (
+    lowerMarket.includes("1x2") ||
+    lowerMarket === "result" ||
+    ["home", "away", "draw", "1", "x", "2", "home_win", "away_win"].includes(lowerSel)
+  ) {
+    if (["home", "1", "home_win"].includes(lowerSel)) return home > away;
+    if (["away", "2", "away_win"].includes(lowerSel)) return away > home;
+    if (["draw", "x"].includes(lowerSel)) return home === away;
     return null;
   }
 
-  // Totales de goles
   const totalGoals = home + away;
-  const overLine = parseFloat((sel.match(/over[\s_]?([\d.]+)/) || [])[1] ?? (market.match(/([\d.]+)/) || [])[1] ?? 2.5);
-  const underLine = parseFloat((sel.match(/under[\s_]?([\d.]+)/) || [])[1] ?? (market.match(/([\d.]+)/) || [])[1] ?? 2.5);
+  const overLine = parseFloat(
+    (lowerSel.match(/over[\s_]?([\d.]+)/) || [])[1] ??
+      (lowerMarket.match(/([\d.]+)/) || [])[1] ??
+      2.5
+  );
+  const underLine = parseFloat(
+    (lowerSel.match(/under[\s_]?([\d.]+)/) || [])[1] ??
+      (lowerMarket.match(/([\d.]+)/) || [])[1] ??
+      2.5
+  );
 
-  if (sel.startsWith("over") || market.includes("over")) return totalGoals > overLine;
-  if (sel.startsWith("under") || market.includes("under")) return totalGoals < underLine;
+  if (lowerSel.startsWith("over") || lowerMarket.includes("over")) return totalGoals > overLine;
+  if (lowerSel.startsWith("under") || lowerMarket.includes("under")) return totalGoals < underLine;
 
-  // Ambos marcan (BTTS)
-  if (["btts_yes", "both_teams_score", "yes", "btts-no" ].includes(sel) || market.includes("btts")) {
+  if (["btts_yes", "both_teams_score", "yes", "no"].includes(lowerSel) || lowerMarket.includes("btts")) {
     const yes = home > 0 && away > 0;
-    if (sel.includes("no") || sel === "no") return !yes;
+    if (lowerSel.includes("no") || lowerSel === "no") return !yes;
     return yes;
   }
 
-  // Handicap / spread: home -1.5 etc.
-  const handicapMatch = sel.match(/^(home|away)\s*([+-][\d.]+)$/);
+  const handicapMatch = lowerSel.match(/^(home|away)\s*([+-][\d.]+)$/);
   if (handicapMatch) {
     const side = handicapMatch[1];
     const line = parseFloat(handicapMatch[2]);

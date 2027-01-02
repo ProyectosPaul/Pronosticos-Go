@@ -438,6 +438,35 @@ const generatePredictions = async (req, res, next) => {
     const generated = [];
     const discarded = [];
 
+    // Limpieza de duplicados: conservar solo el pronóstico más reciente
+    // por (evento, mercado, selección). Evita acumular copias en cada corrida.
+    if (!event_id) {
+      try {
+        const dupes = await query(`
+          SELECT p.id FROM predictions p
+          WHERE EXISTS (
+            SELECT 1 FROM predictions k
+            WHERE k.event_id = p.event_id
+              AND k.market = p.market
+              AND k.selection = p.selection
+              AND (k.generated_at > p.generated_at
+                   OR (k.generated_at = p.generated_at AND k.id > p.id))
+          )
+        `);
+        if (dupes.rows.length > 0) {
+          const ids = dupes.rows.map((r) => r.id);
+          await query(
+            `DELETE FROM prediction_evaluations WHERE prediction_id = ANY($1::uuid[])`,
+            [ids]
+          ).catch(() => {});
+          await query(`DELETE FROM predictions WHERE id = ANY($1::uuid[])`, [ids]);
+          console.log(`[PREDICTIONS] Eliminados ${ids.length} pronósticos duplicados`);
+        }
+      } catch (e) {
+        console.warn("[PREDICTIONS] No se pudieron limpiar duplicados:", e.message);
+      }
+    }
+
     for (const ev of events) {
       // Obtener cuotas disponibles (prioridad BET593)
       const oddsResult = await query(
@@ -449,7 +478,6 @@ const generatePredictions = async (req, res, next) => {
       );
 
       const odds = oddsResult.rows;
-      const bet593Odds = odds.find((o) => o.is_bet593);
 
       // Si no hay cuotas suficientes, descartar por falta de información
       if (odds.length === 0) {
@@ -464,66 +492,150 @@ const generatePredictions = async (req, res, next) => {
         continue;
       }
 
-      // Motor de IA con ELO + Ensemble ponderado
-      const modelResult = await runPredictionModels(ev, odds);
+      // Disciplina de equipo: base de los mercados de tarjetas y esquinas
+      const discipline = await getTeamDiscipline(
+        ev.home_participant_id,
+        ev.away_participant_id
+      );
 
-      // Si el modelo no alcanza el umbral, descartar
-      if (modelResult.estimated_probability < MIN_PROBABILITY_THRESHOLD) {
+      // Motor de IA con ELO + Ensemble: devuelve VARIOS mercados por evento
+      // (1X2, doble oportunidad, totales, esquinas, tarjetas...)
+      const modelResults = await runPredictionModels(ev, odds, discipline);
+
+      let publishedAny = false;
+
+      for (const modelResult of modelResults) {
+        // Cuota REAL del mercado/selección seleccionados (nunca el máximo global).
+        // Prioridad: cuota BET593 del mercado, si no la mejor referencia del mercado.
+        const selectedOdds = odds.filter(
+          (o) => o.market === modelResult.market && o.selection === modelResult.selection
+        );
+
+        let bet593Selected = null;
+        let bestOdd = null;
+        let impliedProb = null;
+
+        if (selectedOdds.length === 0) {
+          // Mercado modelado sin cotización en las fuentes (tarjetas):
+          // se publica con la cuota justa derivada del modelo, de forma explícita.
+          if (modelResult.market !== "cards") {
+            discarded.push({
+              event_id: ev.id,
+              home_team: ev.home_team,
+              away_team: ev.away_team,
+              reason: `Sin cuota disponible para el mercado ${modelResult.market}/${modelResult.selection}`,
+              sport: ev.sport_name,
+              competition: ev.competition_name,
+            });
+            continue;
+          }
+          bestOdd = parseFloat((100 / modelResult.estimated_probability).toFixed(4));
+          impliedProb = parseFloat((modelResult.estimated_probability / 100).toFixed(4));
+        } else {
+          bet593Selected = selectedOdds.find((o) => o.is_bet593);
+          bestOdd = bet593Selected
+            ? parseFloat(bet593Selected.decimal_odds)
+            : Math.max(...selectedOdds.map((o) => parseFloat(o.decimal_odds)));
+          // Implícita SIN margen, normalizada por el conjunto teórico del mercado
+          impliedProb = normalizedImplied(
+            modelResult.market,
+            modelResult.selection,
+            bestOdd,
+            odds
+          );
+        }
+
+        // Valor esperado contra cuota justa (sin margen)
+        const expectedValue = parseFloat(
+          (modelResult.estimated_probability / 100 / Math.max(impliedProb, 0.0001) - 1).toFixed(4)
+        );
+        const edge = parseFloat(
+          (modelResult.estimated_probability / 100 - impliedProb).toFixed(4)
+        );
+
+        const confidenceLevel = classifyConfidence(modelResult.estimated_probability);
+
+        // Upsert: una sola predicción publicada por (evento, mercado, selección)
+        const insertResult = await query(
+          `
+          INSERT INTO predictions (
+            event_id, market, selection, estimated_probability, confidence_level,
+            expected_value, bet593_odds, reference_odds, implied_probability, edge,
+            uncertainty, justification, model_results, is_published, generated_at, metadata
+          )
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,TRUE,NOW(),$14)
+          ON CONFLICT (event_id, market, selection) DO UPDATE SET
+            estimated_probability = EXCLUDED.estimated_probability,
+            confidence_level = EXCLUDED.confidence_level,
+            expected_value = EXCLUDED.expected_value,
+            bet593_odds = EXCLUDED.bet593_odds,
+            reference_odds = EXCLUDED.reference_odds,
+            implied_probability = EXCLUDED.implied_probability,
+            edge = EXCLUDED.edge,
+            uncertainty = EXCLUDED.uncertainty,
+            justification = EXCLUDED.justification,
+            model_results = EXCLUDED.model_results,
+            metadata = EXCLUDED.metadata,
+            is_published = TRUE,
+            generated_at = NOW()
+          RETURNING *
+          `,
+          [
+            ev.id,
+            modelResult.market,
+            modelResult.selection,
+            modelResult.estimated_probability,
+            confidenceLevel,
+            expectedValue,
+            bet593Selected ? parseFloat(bet593Selected.decimal_odds) : null,
+            bestOdd,
+            impliedProb,
+            edge,
+            modelResult.uncertainty,
+            modelResult.justification,
+            JSON.stringify(modelResult.model_results),
+            JSON.stringify({
+              model_note: modelResult.note || null,
+              odds_source: bet593Selected
+                ? "bet593"
+                : selectedOdds.length > 0
+                ? "referencia"
+                : "modelada_sin_mercado",
+            }),
+          ]
+        );
+
+        generated.push(insertResult.rows[0]);
+        publishedAny = true;
+      }
+
+      if (!publishedAny) {
         discarded.push({
           event_id: ev.id,
           home_team: ev.home_team,
           away_team: ev.away_team,
-          reason: `Probabilidad ${modelResult.estimated_probability}% inferior al umbral del ${MIN_PROBABILITY_THRESHOLD}%`,
+          reason: `Ningún mercado alcanza el umbral del ${MIN_PROBABILITY_THRESHOLD}% con cuota >= 1.05`,
           sport: ev.sport_name,
           competition: ev.competition_name,
-          model_probability: modelResult.estimated_probability,
         });
-        continue;
       }
+    }
 
-      // Calcular valor esperado y métricas
-      const bestOdd = bet593Odds
-        ? bet593Odds.decimal_odds
-        : odds.reduce((max, o) => (o.decimal_odds > max ? o.decimal_odds : max), 0);
-      const impliedProb = parseFloat((1 / bestOdd).toFixed(4));
-      const expectedValue = parseFloat(
-        (modelResult.estimated_probability / 100) * bestOdd - 1
-      ).toFixed(4);
-      const edge = parseFloat(
-        (modelResult.estimated_probability / 100 - impliedProb).toFixed(4)
-      );
-
-      const confidenceLevel = classifyConfidence(modelResult.estimated_probability);
-
-      // Insertar pronóstico
-      const insertResult = await query(
-        `
-        INSERT INTO predictions (
-          event_id, market, selection, estimated_probability, confidence_level,
-          expected_value, bet593_odds, reference_odds, implied_probability, edge,
-          uncertainty, justification, model_results, is_published, generated_at
-        )
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,TRUE,NOW())
-        RETURNING *
-        `,
-        [
-          ev.id,
-          modelResult.market,
-          modelResult.selection,
-          modelResult.estimated_probability,
-          confidenceLevel,
-          expectedValue,
-          bet593Odds ? bet593Odds.decimal_odds : null,
-          bestOdd,
-          impliedProb,
-          edge,
-          modelResult.uncertainty,
-          modelResult.justification,
-          JSON.stringify(modelResult.model_results),
-        ]
-      );
-
-      generated.push(insertResult.rows[0]);
+    // En una corrida completa, despublicar todo lo que no se regeneró hoy
+    // (evita pronósticos viejos con cuotas obsoletas en combinadas).
+    if (!event_id && generated.length > 0) {
+      try {
+        const freshIds = generated.map((g) => g.id);
+        await query(
+          `UPDATE predictions SET is_published = FALSE
+           WHERE is_published = TRUE
+             AND generated_at < NOW() - INTERVAL '10 minutes'
+             AND id <> ALL($1::uuid[])`,
+          [freshIds]
+        );
+      } catch (e) {
+        console.warn("[PREDICTIONS] No se pudieron despublicar obsoletos:", e.message);
+      }
     }
 
     res.json({
@@ -541,20 +653,30 @@ const generatePredictions = async (req, res, next) => {
 
 /**
  * Motor de predicción con ELO + Ensemble ponderado.
- * Combina: Elo, Poisson, Dixon-Coles, Market (implícitas calibradas).
- * En producción, se delega al servicio Python/ML.
+ * Combina: Elo, Poisson, Dixon-Coles, Market (implícitas calibradas) y los
+ * forecasts independientes de BSD (totales, esquinas, xG).
+ *
+ * Devuelve UNA candidata por mercado (la de mayor probabilidad con cuota
+ * >= 1.05), para que las combinadas puedan mezclar mercados distintos.
  */
-async function runPredictionModels(event, odds) {
+async function runPredictionModels(event, odds, discipline) {
+  const fc =
+    event.metadata && typeof event.metadata === "object" ? event.metadata : {};
+
+  const has = (m, s) => odds.some((o) => o.market === m && o.selection === s);
+  const oddOf = (m, s) => {
+    const r = odds.find((o) => o.market === m && o.selection === s);
+    return r ? parseFloat(r.decimal_odds) : null;
+  };
+
+  // Mínimo de cuota: evita patas trivialísimas (1.01) que no aportan a la
+  // combinada, manteniendo el filtro de probabilidad real.
+  const MIN_ODDS_PER_LEG = 1.05;
+
   // 1X2 odds de BET593 o referencia
-  const homeOdd = odds.find(
-    (o) => o.market === "1X2" && o.selection === "home"
-  );
-  const drawOdd = odds.find(
-    (o) => o.market === "1X2" && o.selection === "draw"
-  );
-  const awayOdd = odds.find(
-    (o) => o.market === "1X2" && o.selection === "away"
-  );
+  const homeOdd = odds.find((o) => o.market === "1X2" && o.selection === "home");
+  const drawOdd = odds.find((o) => o.market === "1X2" && o.selection === "draw");
+  const awayOdd = odds.find((o) => o.market === "1X2" && o.selection === "away");
 
   // Probabilidades implícitas (sin margen) — modelo "market"
   const pHomeImpl = homeOdd ? 1 / parseFloat(homeOdd.decimal_odds) : 0.33;
@@ -593,55 +715,304 @@ async function runPredictionModels(event, odds) {
   const finalDraw = w.elo * eloDraw + w.poisson * poissonDraw + w.dixon_coles * dixonColesDraw + w.market * marketDraw;
   const finalAway = w.elo * eloAway + w.poisson * poissonAway + w.dixon_coles * dixonColesAway + w.market * marketAway;
 
-  // Seleccionar el mejor mercado: mayor probabilidad si supera umbral
-  const candidates = [
-    { market: "1X2", selection: "home", prob: finalHome },
-    { market: "1X2", selection: "draw", prob: finalDraw },
-    { market: "1X2", selection: "away", prob: finalAway },
-  ];
+  // ---- Recopilar candidatas: UNA por mercado (mayor probabilidad) ----
+  const bestByMarket = new Map();
 
-  // También evaluar over_2_5 si existe
-  const overOdd = odds.find((o) => o.market === "over_2_5" && o.selection === "over");
-  if (overOdd) {
-    const pOverImpl = 1 / parseFloat(overOdd.decimal_odds);
-    const pOver = Math.min(pOverImpl * 100 * 1.08, 99); // sesgo demo
-    candidates.push({ market: "over_2_5", selection: "over", prob: pOver });
+  const consider = (market, selection, prob, note) => {
+    if (!isFinite(prob)) return;
+    if (!has(market, selection)) return;
+    if (prob < MIN_PROBABILITY_THRESHOLD) return;
+    const o = oddOf(market, selection);
+    if (o === null || o < MIN_ODDS_PER_LEG) return;
+
+    const current = bestByMarket.get(market);
+    if (!current || prob > current.prob) {
+      bestByMarket.set(market, {
+        market,
+        selection,
+        prob: parseFloat(prob.toFixed(2)),
+        note,
+      });
+    }
+  };
+
+  // --- 1X2 ---
+  consider("1X2", "home", finalHome, "ensemble Elo+Poisson+Dixon-Coles+market");
+  consider("1X2", "draw", finalDraw, "ensemble Elo+Poisson+Dixon-Coles+market");
+  consider("1X2", "away", finalAway, "ensemble Elo+Poisson+Dixon-Coles+market");
+
+  // --- Doble oportunidad (suma de las componentes del ensemble) ---
+  consider("double_chance", "home_draw", finalHome + finalDraw, "ensemble 1X2 agregado");
+  consider("double_chance", "draw_away", finalDraw + finalAway, "ensemble 1X2 agregado");
+  consider("double_chance", "home_away", finalHome + finalAway, "ensemble 1X2 agregado");
+
+  // --- Sin empate ---
+  consider("draw_no_bet", "home", (finalHome / (finalHome + finalDraw)) * 100, "ensemble sin empate");
+  consider("draw_no_bet", "away", (finalAway / (finalAway + finalDraw)) * 100, "ensemble sin empate");
+
+  // --- Totales de goles ---
+  const xgH = Number(fc.xg_home);
+  const xgA = Number(fc.xg_away);
+  const lambda = isFinite(xgH) && isFinite(xgA) && xgH + xgA > 0 ? xgH + xgA : null;
+
+  if (lambda) {
+    // P(goles >= 1) = 1 - e^-λ  → típicamente >90%
+    consider("over_0_5", "over", (1 - Math.exp(-lambda)) * 100, `xG total ${lambda.toFixed(2)}`);
+    consider("over_0_5", "under", Math.exp(-lambda) * 100, `xG total ${lambda.toFixed(2)}`);
   }
 
-  // Elegir mejor candidato
+  const totalLines = { over_1_5: 1, over_2_5: 2, over_3_5: 3 };
+  for (const [market, n] of Object.entries(totalLines)) {
+    const fcProb = fc[market]; // prob_over_15 / prob_over_25 / prob_over_35
+    if (typeof fcProb === "number" && isFinite(fcProb)) {
+      consider(market, "over", fcProb, "forecast BSD (modelo independiente)");
+      consider(market, "under", 100 - fcProb, "forecast BSD (modelo independiente)");
+    } else if (lambda) {
+      const pOver = (1 - poissonCdf(n, lambda)) * 100;
+      consider(market, "over", pOver, `xG Poisson (λ=${lambda.toFixed(2)})`);
+      consider(market, "under", 100 - pOver, `xG Poisson (λ=${lambda.toFixed(2)})`);
+    }
+  }
+
+  // --- Ambos marcan ---
+  if (typeof fc.btts_yes === "number" && isFinite(fc.btts_yes)) {
+    consider("btts", "yes", fc.btts_yes, "forecast BSD");
+    consider("btts", "no", 100 - fc.btts_yes, "forecast BSD");
+  }
+
+  // --- Tiros de esquina (línea real de la cuota) ---
+  for (const row of odds) {
+    if (row.market !== "total_corners") continue;
+    const m = /^(over|under)_([0-9]+(?:_[0-9]+)?)$/.exec(row.selection);
+    if (!m) continue;
+    const line = parseFloat(m[2].replace("_", "."));
+    const pOver = cornersOverProbability(line, fc, discipline);
+    if (pOver === null) continue;
+    const prob = m[1] === "over" ? pOver : 100 - pOver;
+    consider(
+      "total_corners",
+      row.selection,
+      prob,
+      discipline ? "Poisson con córners promedio del equipo" : "forecast BSD interpolado"
+    );
+  }
+
+  // --- Tarjetas (mercado modelado: no existe cotización en las fuentes) ---
+  const cardCandidates = cardsProbabilities(discipline);
+  for (const c of cardCandidates) {
+    // Sin cuota de mercado: se evalúa contra la cuota justa (100/p)
+    if (c.prob < MIN_PROBABILITY_THRESHOLD) continue;
+    if (100 / c.prob < MIN_ODDS_PER_LEG) continue;
+    const current = bestByMarket.get("cards");
+    if (!current || c.prob > current.prob) {
+      bestByMarket.set("cards", {
+        market: "cards",
+        selection: c.selection,
+        prob: parseFloat(c.prob.toFixed(2)),
+        note: c.note,
+      });
+    }
+  }
+
+  const candidates = Array.from(bestByMarket.values());
   candidates.sort((a, b) => b.prob - a.prob);
-  const best = candidates[0];
+
+  // Máximo 4 mercados por evento: mantiene el foco y da variedad a las combinadas
+  const top = candidates.slice(0, 4);
+  if (top.length === 0) {
+    return [];
+  }
 
   // Incertidumbre: menor si hay más consenso entre modelos
   const spread = Math.abs(finalHome - finalAway);
-  const uncertainty = Math.max(1, Math.round(10 - spread / 10));
+  const baseUncertainty = Math.max(1, Math.round(10 - spread / 10));
 
-  const justification = generarJustificacion(
-    best,
-    {
-      elo: { home: eloHome, draw: eloDraw, away: eloAway },
-      poisson: { home: poissonHome, draw: poissonDraw, away: poissonAway },
-      dixon_coles: { home: dixonColesHome, draw: dixonColesDraw, away: dixonColesAway },
-      market: { home: marketHome, draw: marketDraw, away: marketAway },
-      logistic_regression: { home: finalHome, draw: finalDraw, away: finalAway }, // alias
-    },
-    odds
-  );
+  return top.map((best) => {
+    const justification = generarJustificacion(
+      best,
+      {
+        elo: { home: eloHome, draw: eloDraw, away: eloAway },
+        poisson: { home: poissonHome, draw: poissonDraw, away: poissonAway },
+        dixon_coles: { home: dixonColesHome, draw: dixonColesDraw, away: dixonColesAway },
+        market: { home: marketHome, draw: marketDraw, away: marketAway },
+        logistic_regression: { home: finalHome, draw: finalDraw, away: finalAway },
+      },
+      odds
+    );
 
-  return {
-    market: best.market,
-    selection: best.selection,
-    estimated_probability: parseFloat(best.prob.toFixed(2)),
-    uncertainty,
-    justification,
-    model_results: {
-      elo: { home: eloHome, draw: eloDraw, away: eloAway },
-      poisson: { home: poissonHome, draw: poissonDraw, away: poissonAway },
-      dixon_coles: { home: dixonColesHome, draw: dixonColesDraw, away: dixonColesAway },
-      market: { home: marketHome, draw: marketDraw, away: marketAway },
-      final: { home: finalHome, draw: finalDraw, away: finalAway },
-    },
+    return {
+      market: best.market,
+      selection: best.selection,
+      estimated_probability: parseFloat(best.prob.toFixed(2)),
+      uncertainty: baseUncertainty,
+      note: best.note,
+      justification,
+      model_results: {
+        elo: { home: eloHome, draw: eloDraw, away: eloAway },
+        poisson: { home: poissonHome, draw: poissonDraw, away: poissonAway },
+        dixon_coles: { home: dixonColesHome, draw: dixonColesDraw, away: dixonColesAway },
+        market: { home: marketHome, draw: marketDraw, away: marketAway },
+        final: { home: finalHome, draw: finalDraw, away: finalAway },
+        selection_model: best.note,
+      },
+    };
+  });
+}
+
+// ============================================================================
+// AUXILIARES DE MODELADO
+// ============================================================================
+
+/** Suma de Poisson P(X <= k) con media lambda. */
+function poissonCdf(k, lambda) {
+  if (lambda <= 0) return 1;
+  let term = Math.exp(-lambda);
+  let sum = term;
+  for (let i = 1; i <= k; i++) {
+    term = (term * lambda) / i;
+    sum += term;
+  }
+  return Math.min(1, Math.max(0, sum));
+}
+
+/**
+ * Probabilidad de que el total de córners supere `line`.
+ * Prioridad: modelo propio (Poisson con córners promedio de ambos equipos).
+ * Fallback: interpolación/extrapolación del forecast BSD (8.5 / 9.5 / 10.5).
+ */
+function cornersOverProbability(line, fc, discipline) {
+  if (
+    discipline &&
+    discipline.home &&
+    discipline.away &&
+    Number(discipline.home.avg_corners_for) > 0 &&
+    Number(discipline.away.avg_corners_for) > 0
+  ) {
+    const lambda =
+      Number(discipline.home.avg_corners_for) + Number(discipline.away.avg_corners_for);
+    return (1 - poissonCdf(Math.floor(line), lambda)) * 100;
+  }
+
+  const pts = [
+    [8.5, fc.corners_over_8_5],
+    [9.5, fc.corners_over_9_5],
+    [10.5, fc.corners_over_10_5],
+  ]
+    .filter((p) => typeof p[1] === "number" && isFinite(p[1]))
+    .sort((a, b) => a[0] - b[0]);
+
+  if (pts.length === 0) return null;
+
+  let raw;
+  if (pts.length === 1) {
+    raw = pts[0][1];
+  } else if (line <= pts[0][0]) {
+    const slope = (pts[1][1] - pts[0][1]) / (pts[1][0] - pts[0][0]);
+    raw = pts[0][1] + slope * (line - pts[0][0]);
+  } else if (line >= pts[pts.length - 1][0]) {
+    const last = pts[pts.length - 1];
+    const prev = pts[pts.length - 2];
+    const slope = (last[1] - prev[1]) / (last[0] - prev[0]);
+    // La pendiente se amortigua al extrapolar para no llegar a extremos absurdos
+    const steps = (line - last[0]) / (last[0] - prev[0]);
+    const damp = Math.pow(0.55, Math.max(0, steps));
+    raw = last[1] + slope * (last[0] - prev[0]) * damp * Math.min(steps, 4);
+  } else {
+    raw = null;
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (line >= pts[i][0] && line <= pts[i + 1][0]) {
+        const t = (line - pts[i][0]) / (pts[i + 1][0] - pts[i][0]);
+        raw = pts[i][1] + t * (pts[i + 1][1] - pts[i][1]);
+        break;
+      }
+    }
+  }
+
+  if (raw === null || !isFinite(raw)) return null;
+  return Math.min(99, Math.max(1, raw));
+}
+
+/**
+ * Probabilidades del mercado de TARJETAS (amarillas) derivadas del
+ * historial real de disciplina de ambos equipos (Poisson).
+ * Devuelve las candidatas de cada línea, para que el llamador elija la mejor.
+ */
+function cardsProbabilities(discipline) {
+  if (!discipline || !discipline.home || !discipline.away) return [];
+  const hy = Number(discipline.home.avg_yellow_for);
+  const ay = Number(discipline.away.avg_yellow_for);
+  if (!(hy > 0) || !(ay > 0)) return [];
+
+  const lambda = hy + ay;
+  const note = `Poisson tarjetas (λ=${lambda.toFixed(2)} = ${hy.toFixed(1)} + ${ay.toFixed(1)})`;
+  const out = [];
+
+  for (const line of [1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5]) {
+    const pOver = (1 - poissonCdf(Math.floor(line), lambda)) * 100;
+    out.push({ selection: `over_${String(line).replace(".", "_")}`, prob: pOver, note });
+    out.push({ selection: `under_${String(line).replace(".", "_")}`, prob: 100 - pOver, note });
+  }
+  return out;
+}
+
+/** Disciplina reciente (tarjetas/córners promedio) de los dos equipos. */
+async function getTeamDiscipline(homeId, awayId) {
+  try {
+    const res = await query(
+      `SELECT d.*
+       FROM team_discipline d
+       WHERE d.participant_id = ANY($1::uuid[])`,
+      [[homeId, awayId]]
+    );
+    const byId = {};
+    for (const row of res.rows) byId[row.participant_id] = row;
+    if (!byId[homeId] || !byId[awayId]) return null;
+    return { home: byId[homeId], away: byId[awayId] };
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * Probabilidad implícita SIN margen para una selección.
+ * Normaliza por el conjunto teórico del mercado:
+ *  - mercados exhaustivos (1X2, totales, btts, sin empate): suma teórica 1
+ *  - doble oportunidad (1X + X2 + 12): suma teórica 2
+ */
+function normalizedImplied(market, selection, bestOdd, odds) {
+  const group = marketGroupSelections(market, selection);
+  let sumImpl = 0;
+  for (const sel of group) {
+    const row = odds.find((o) => o.market === market && o.selection === sel);
+    if (row) sumImpl += 1 / parseFloat(row.decimal_odds);
+  }
+  const rawImpl = 1 / bestOdd;
+  if (sumImpl <= 0) return parseFloat(rawImpl.toFixed(4));
+  const divisor = sumImpl / theoreticalSum(market);
+  return parseFloat((rawImpl / divisor).toFixed(4));
+}
+
+function marketGroupSelections(market, selection) {
+  if (market === "total_corners") {
+    const m = /^(over|under)_(.+)$/.exec(selection);
+    if (m) return [`over_${m[2]}`, `under_${m[2]}`];
+    return [selection];
+  }
+  const MAP = {
+    "1X2": ["home", "draw", "away"],
+    double_chance: ["home_draw", "draw_away", "home_away"],
+    draw_no_bet: ["home", "away"],
+    btts: ["yes", "no"],
+    over_0_5: ["over", "under"],
+    over_1_5: ["over", "under"],
+    over_2_5: ["over", "under"],
+    over_3_5: ["over", "under"],
   };
+  return MAP[market] || [selection];
+}
+
+function theoreticalSum(market) {
+  return market === "double_chance" ? 2 : 1;
 }
 
 function generarJustificacion(best, models, odds) {
@@ -650,15 +1021,73 @@ function generarJustificacion(best, models, odds) {
   lines.push(`Modelo Poisson: victoria local ${models.poisson.home.toFixed(1)}%, empate ${models.poisson.draw.toFixed(1)}%, victoria visitante ${models.poisson.away.toFixed(1)}%.`);
   lines.push(`Modelo Dixon-Coles: victoria local ${models.dixon_coles.home.toFixed(1)}%, empate ${models.dixon_coles.draw.toFixed(1)}%, victoria visitante ${models.dixon_coles.away.toFixed(1)}%.`);
   lines.push(`Mercado implícito: victoria local ${models.market.home.toFixed(1)}%, empate ${models.market.draw.toFixed(1)}%, victoria visitante ${models.market.away.toFixed(1)}%.`);
-  lines.push(`Selección: ${best.market} — ${best.selection} con ${best.prob.toFixed(2)}% de probabilidad estimada (ensemble ponderado).`);
+  lines.push(`Selección: ${getMarketLabel(best.market)} — ${getSelectionLabel(best.selection, best.market)} con ${best.prob.toFixed(2)}% de probabilidad estimada.`);
+  if (best.note) lines.push(`Modelo de la selección: ${best.note}.`);
+
   const bet593 = odds.find((o) => o.is_bet593);
   if (bet593) {
     lines.push(`Cuota BET593 disponible: ${bet593.decimal_odds}.`);
+  } else if (best.market === "cards") {
+    lines.push(
+      "Las fuentes autorizadas no publican mercado de tarjetas: se muestra la cuota justa derivada del modelo (1 / probabilidad)."
+    );
   } else {
     lines.push(`Cuota BET593 no disponible para este mercado; se muestra referencia de otras casas autorizadas.`);
   }
-  lines.push("Este pronóstico supera el umbral obligatorio del 80% de probabilidad estimada.");
+  lines.push(`Este pronóstico supera el umbral obligatorio del ${MIN_PROBABILITY_THRESHOLD}% de probabilidad estimada.`);
   return lines.join(" ");
+}
+
+const MARKET_LABELS = {
+  "1X2": "1X2 (resultado final)",
+  double_chance: "Doble oportunidad",
+  draw_no_bet: "Sin empate",
+  btts: "Ambos marcan",
+  over_0_5: "Total de goles (0.5)",
+  over_1_5: "Total de goles (1.5)",
+  over_2_5: "Total de goles (2.5)",
+  over_3_5: "Total de goles (3.5)",
+  total_corners: "Tiros de esquina",
+  cards: "Tarjetas amarillas",
+};
+
+function getMarketLabel(market) {
+  return MARKET_LABELS[market] || market;
+}
+
+function getSelectionLabel(selection, market) {
+  const cornerLine = /^under_([0-9]+(?:_[0-9]+)?)$/.exec(selection);
+  if (market === "total_corners" && cornerLine) {
+    return `Menos de ${cornerLine[1].replace("_", ".")} córners`;
+  }
+  const cornerOver = /^over_([0-9]+(?:_[0-9]+)?)$/.exec(selection);
+  if (market === "total_corners" && cornerOver) {
+    return `Más de ${cornerOver[1].replace("_", ".")} córners`;
+  }
+  if (market === "cards") {
+    const m = /^(over|under)_([0-9]+(?:_[0-9]+)?)$/.exec(selection);
+    if (m) {
+      const line = m[2].replace("_", ".");
+      return m[1] === "over" ? `Más de ${line} tarjetas` : `Menos de ${line} tarjetas`;
+    }
+  }
+  const MAP = {
+    home: "Gana local",
+    away: "Gana visitante",
+    draw: "Empate",
+    home_draw: "Local o empate (1X)",
+    draw_away: "Empate o visitante (X2)",
+    home_away: "Sin empate (12)",
+    yes: "Sí",
+    no: "No",
+    over: "Más de la línea",
+    under: "Menos de la línea",
+  };
+  if (market && market.startsWith("over_") && (selection === "over" || selection === "under")) {
+    const line = market.replace("over_", "").replace("_", ".");
+    return selection === "over" ? `Más de ${line} goles` : `Menos de ${line} goles`;
+  }
+  return MAP[selection] || selection;
 }
 
 module.exports = {

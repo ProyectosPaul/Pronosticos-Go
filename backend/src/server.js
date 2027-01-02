@@ -142,6 +142,66 @@ const startServer = async () => {
     await query("SELECT 1");
     console.log("[DB] Conexión a PostgreSQL verificada");
 
+    // Migración ligera: una sola predicción publicada por (evento, mercado, selección)
+    try {
+      await query(`
+        DELETE FROM predictions p
+        USING predictions k
+        WHERE k.event_id = p.event_id
+          AND k.market = p.market
+          AND k.selection = p.selection
+          AND (k.generated_at > p.generated_at
+               OR (k.generated_at = p.generated_at AND k.id > p.id))
+      `);
+      await query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_predictions_event_market_selection
+        ON predictions (event_id, market, selection)
+      `);
+      console.log("[DB] Índice único de predicciones verificado");
+    } catch (e) {
+      console.warn("[DB] No se pudo crear índice único de predicciones:", e.message);
+    }
+
+    // Migración ligera: columnas de metadata en events (forecast BSD,
+    // id BSD del evento, esquinas y tarjetas reales del partido)
+    try {
+      await query(`
+        ALTER TABLE events ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}'::jsonb
+      `);
+      console.log("[DB] Columna events.metadata verificada");
+    } catch (e) {
+      console.warn("[DB] No se pudo asegurar events.metadata:", e.message);
+    }
+
+    // Migración ligera: id de equipo en BSD (necesario para consultar
+    // estadísticas históricas de esquinas/tarjetas por equipo)
+    try {
+      await query(`ALTER TABLE participants ADD COLUMN IF NOT EXISTS external_id VARCHAR(100)`);
+      await query(`CREATE INDEX IF NOT EXISTS idx_participants_external_id ON participants(external_id)`);
+      console.log("[DB] participants.external_id verificado");
+    } catch (e) {
+      console.warn("[DB] No se pudo asegurar participants.external_id:", e.message);
+    }
+
+    // Migración ligera: disciplina de equipo (tarjetas/esquinas) para el
+    // modelo de mercados de esquinas y tarjetas en las combinadas.
+    try {
+      await query(`
+        CREATE TABLE IF NOT EXISTS team_discipline (
+          participant_id UUID PRIMARY KEY REFERENCES participants(id) ON DELETE CASCADE,
+          avg_yellow_for NUMERIC(5,2) DEFAULT 0,
+          avg_yellow_against NUMERIC(5,2) DEFAULT 0,
+          avg_corners_for NUMERIC(5,2) DEFAULT 0,
+          avg_corners_against NUMERIC(5,2) DEFAULT 0,
+          samples INTEGER DEFAULT 0,
+          updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+        )
+      `);
+      console.log("[DB] Tabla team_discipline verificada");
+    } catch (e) {
+      console.warn("[DB] No se pudo asegurar team_discipline:", e.message);
+    }
+
     // Conectar Redis (opcional, no bloqueante si falla)
     try {
       await connectRedis();
