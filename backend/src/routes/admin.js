@@ -24,12 +24,20 @@ router.get("/sync-status", async (req, res, next) => {
   try {
     // Obtener tareas programadas de node-cron
     const cronJobs = [];
+    const safeDate = (fn) => {
+      try {
+        const d = typeof fn === "function" ? fn() : null;
+        return d && typeof d.toISOString === "function" ? d.toISOString() : null;
+      } catch {
+        return null;
+      }
+    };
     cron.getTasks().forEach((task, name) => {
       cronJobs.push({
         name,
-        running: task.running,
-        nextRun: task.nextDate() ? task.nextDate().toISOString() : null,
-        lastRun: task.lastDate() ? task.lastDate().toISOString() : null,
+        running: !!task.running,
+        nextRun: safeDate(task.nextDate && task.nextDate.bind(task)),
+        lastRun: safeDate(task.lastDate && task.lastDate.bind(task)),
       });
     });
 
@@ -381,6 +389,104 @@ router.post("/trigger-sync/:jobName", async (req, res, next) => {
     error: errorMessage,
     triggeredAt: new Date().toISOString(),
   });
+});
+
+/**
+ * POST /api/admin/purge-demo
+ * Elimina los datos de demostración (eventos seed sin external_source_id)
+ * y todo lo relacionado: cuotas, predicciones, evaluaciones y combinadas.
+ */
+router.post("/purge-demo", async (req, res, next) => {
+  try {
+    // 1. Eventos demo = sin external_source_id (los syncs reales siempre lo asignan)
+    const demoEvents = await query(
+      `SELECT id FROM events WHERE external_source_id IS NULL`
+    );
+    const eventIds = demoEvents.rows.map((r) => r.id);
+
+    if (eventIds.length === 0) {
+      return res.json({ message: "No hay datos demo que eliminar", removed: {} });
+    }
+
+    const removed = { events: eventIds.length };
+
+    // 2. Predicciones de esos eventos
+    const predDel = await query(
+      `DELETE FROM predictions WHERE event_id = ANY($1::uuid[]) RETURNING id`,
+      [eventIds]
+    );
+    removed.predictions = predDel.rows.length;
+    const predIds = predDel.rows.map((r) => r.id);
+
+    // 3. Cuotas, resultados, evaluaciones y enriquecimientos
+    const oddsDel = await query(`DELETE FROM odds WHERE event_id = ANY($1::uuid[])`, [eventIds]);
+    removed.odds = oddsDel.rowCount;
+    try {
+      const resDel = await query(`DELETE FROM results WHERE event_id = ANY($1::uuid[])`, [eventIds]);
+      removed.results = resDel.rowCount;
+    } catch { removed.results = 0; }
+    try {
+      if (predIds.length > 0) {
+        const evalDel = await query(
+          `DELETE FROM prediction_evaluations WHERE prediction_id = ANY($1::uuid[])`,
+          [predIds]
+        );
+        removed.evaluations = evalDel.rowCount;
+      } else {
+        removed.evaluations = 0;
+      }
+    } catch { removed.evaluations = 0; }
+    try {
+      const absDel = await query(`DELETE FROM absences WHERE event_id = ANY($1::uuid[])`, [eventIds]);
+      removed.absences = absDel.rowCount;
+    } catch { removed.absences = 0; }
+    try {
+      const luDel = await query(`DELETE FROM confirmed_lineups WHERE event_id = ANY($1::uuid[])`, [eventIds]);
+      removed.lineups = luDel.rowCount;
+    } catch { removed.lineups = 0; }
+    try {
+      const h2hDel = await query(`DELETE FROM h2h_stats WHERE event_id = ANY($1::uuid[])`, [eventIds]);
+      removed.h2h = h2hDel.rowCount;
+    } catch { removed.h2h = 0; }
+
+    // 4. Combinadas que referencian predicciones/eventos demo
+    const allCombos = await query(`SELECT id, legs FROM combos`);
+    const demoSet = new Set(eventIds.map(String));
+    const comboIds = allCombos.rows
+      .filter((row) => {
+        let legs = row.legs;
+        if (typeof legs === "string") {
+          try { legs = JSON.parse(legs); } catch { legs = []; }
+        }
+        return Array.isArray(legs) && legs.some((l) => demoSet.has(String(l.event_id)));
+      })
+      .map((r) => r.id);
+    if (comboIds.length > 0) {
+      const comboDel = await query(`DELETE FROM combos WHERE id = ANY($1::uuid[])`, [comboIds]);
+      removed.combos = comboDel.rowCount;
+    } else {
+      removed.combos = 0;
+    }
+
+    // 5. Los eventos demo al final
+    const evtDel = await query(`DELETE FROM events WHERE external_source_id IS NULL`);
+    removed.events = evtDel.rowCount;
+
+    // Auditoría
+    try {
+      await query(
+        `INSERT INTO admin_audit_log (action, target_type, target_id, details, ip_address, user_agent)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        ["purge_demo", "dataset", null, JSON.stringify(removed), req.ip, req.get("user-agent")]
+      );
+    } catch (e) {
+      console.error("[ADMIN] Error auditando purge-demo:", e.message);
+    }
+
+    res.json({ message: "Datos demo eliminados", removed });
+  } catch (err) {
+    next(err);
+  }
 });
 
 /**
