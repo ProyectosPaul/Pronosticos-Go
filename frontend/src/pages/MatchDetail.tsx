@@ -10,6 +10,7 @@ import Bet593Actions from "../components/Bet593Actions";
 import LockerRoomPanel from "../components/LockerRoomPanel";
 import SharpMoneyIndicator from "../components/SharpMoneyIndicator";
 import { formatEcuador } from "../utils/date";
+import { marketLabel, selectionLabel } from "../utils/markets";
 
 import { bankrollApi } from "../services/api";
 import { useCallback } from "react";
@@ -67,19 +68,23 @@ export default function MatchDetail() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [pred, oddsRes, statsRes, lockerRes] = await Promise.all([
-        predictionsApi.get(id).catch(() => null),
-        oddsApi.byEvent(id).catch(() => ({ odds: [] })),
-        statsApi.h2h({
-          participant_a_id: "",
-          participant_b_id: "",
-        }).catch(() => ({ data: [] })),
-        // Cargar contexto de camerino + cuotas ajustadas
-        fetch(`/api/locker-room/odds-context/${id}`).then(r => r.ok ? r.json() : null).catch(() => null),
-      ]);
+      // La ruta lleva el ID del PRONÓSTICO; las cuotas y el contexto de
+      // camerino necesitan el ID del EVENTO (pred.event_id).
+      const pred = await predictionsApi.get(id).catch(() => null);
 
       if (pred) {
         setPrediction(pred);
+
+        const eventId = pred.event_id;
+        const [oddsRes, lockerRes] = await Promise.all([
+          oddsApi.byEvent(eventId).catch(() => ({ odds: [] })),
+          fetch(`/api/locker-room/odds-context/${eventId}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+        ]);
+        setOdds(oddsRes.odds);
+        setLockerContext(lockerRes);
+
         // Actualizar H2H con IDs correctos
         if (pred.home_participant_id && pred.away_participant_id) {
           const h2hRes = await statsApi.h2h({
@@ -104,9 +109,6 @@ export default function MatchDetail() {
           });
         });
       }
-
-      setOdds(oddsRes.odds);
-      setLockerContext(lockerRes);
     } catch (e) {
       console.error("Error cargando detalle:", e);
     } finally {
@@ -143,6 +145,9 @@ export default function MatchDetail() {
   const oddsValue = prediction.bet593_odds != null && String(prediction.bet593_odds).trim() !== ""
     ? Number(prediction.bet593_odds)
     : null;
+  // Cuota mostrada: BET593 si existe; si no, la referencia del mercado
+  // (incluye la cuota justa de mercados modelados como tarjetas/NBA).
+  const displayOdds = oddsValue ?? (Number(prediction.reference_odds) || null);
   const ev = Number(prediction.expected_value) || 0;
   const prob = Number(prediction.estimated_probability) || 0;
   const isValueBet = ev > 0.02;
@@ -196,11 +201,11 @@ export default function MatchDetail() {
               Pronóstico final
             </h3>
             <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-bold text-white">{prediction.market}</span>
-              <span className="text-xl font-bold text-neon-green">{prediction.selection}</span>
+              <span className="text-3xl font-bold text-white">{marketLabel(prediction.market)}</span>
+              <span className="text-xl font-bold text-neon-green">{selectionLabel(prediction.selection, prediction.market)}</span>
               <CompactValueBadge
                 expectedValue={ev}
-                odds={oddsValue}
+                odds={displayOdds}
                 probability={prob}
               />
             </div>
@@ -242,7 +247,7 @@ export default function MatchDetail() {
 
       {/* LOCKER ROOM PANEL - NUEVO */}
       <LockerRoomPanel
-        eventId={id}
+        eventId={prediction.event_id}
         homeTeam={homeTeam}
         awayTeam={awayTeam}
       />
@@ -250,8 +255,8 @@ export default function MatchDetail() {
       {/* Sharp Money Indicator */}
       {prediction && (
         <SharpMoneyIndicator 
-          eventId={id} 
-          betOdds={{ [prediction.selection]: Number(prediction.bet593_odds) }}
+          eventId={prediction.event_id} 
+          betOdds={{ [prediction.selection]: Number(prediction.bet593_odds ?? prediction.reference_odds) }}
         />
       )}
 
@@ -499,7 +504,7 @@ export default function MatchDetail() {
           Conclusión del análisis
         </h3>
         <p className="text-xs text-gray-300 leading-relaxed">
-          Se seleccionó el mercado <span className="font-bold text-white">{prediction.market} — {prediction.selection}</span>
+          Se seleccionó el mercado <span className="font-bold text-white">{marketLabel(prediction.market)} — {selectionLabel(prediction.selection, prediction.market)}</span>
           por presentar la mejor combinación de probabilidad estimada ({prob.toFixed(1)}%)
           y valor esperado ({ev.toFixed(3)}). Se descartaron alternativas con menor
           probabilidad o valor esperado negativo. Este pronóstico cumple el umbral obligatorio del 80%.
