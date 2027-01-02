@@ -49,6 +49,7 @@ async function generateDailyCombos() {
       p.uncertainty,
       e.scheduled_at,
       c.name as competition,
+      s.name as sport,
       hp.name as home_team,
       ap.name as away_team,
       e.importance,
@@ -58,6 +59,7 @@ async function generateDailyCombos() {
     JOIN participants hp ON hp.id = e.home_participant_id
     JOIN participants ap ON ap.id = e.away_participant_id
     JOIN competitions c ON c.id = e.competition_id
+    JOIN sports s ON s.id = e.sport_id
     WHERE p.is_published = true
       AND p.estimated_probability >= ${COMBO_CONFIG.MIN_PROB_PER_LEG}
       AND COALESCE(p.bet593_odds, p.reference_odds) BETWEEN 1.03 AND ${COMBO_CONFIG.MAX_COMBO_ODDS}
@@ -168,8 +170,36 @@ async function generateDailyCombos() {
   // 4. Ordenar por score (probabilidad, cuota, valor y DIVERSIDAD de mercados)
   combos.sort((a, b) => b.score - a.score);
 
-  // 5. Tomar top 10 combinaciones
-  const topCombos = combos.slice(0, 10);
+  // 5. Selección GRADIENTE con diversidad: cada pata solo se usa una vez y
+  //    cada evento como máximo 2 veces (mercados distintos). Así las top 10
+  //    no se repiten en las mismas 2 patas y entran otros deportes/mercados.
+  const legUse = new Map();
+  const eventUse = new Map();
+  const sportUse = new Map();
+  const topCombos = [];
+  for (const combo of combos) {
+    if (topCombos.length >= 10) break;
+    const ids = combo.legs.map((l) => l.prediction_id);
+    if (ids.some((id) => (legUse.get(id) || 0) >= 1)) continue;
+    const evCounts = new Map();
+    for (const l of combo.legs) {
+      evCounts.set(l.event_id, (evCounts.get(l.event_id) || 0) + 1);
+    }
+    if ([...evCounts.entries()].some(([ev, n]) => (eventUse.get(ev) || 0) + n > 2)) continue;
+    const newSports = new Set(combo.legs.map((l) => l.sport || "Fútbol"));
+    const currentSports = new Set(topCombos.flatMap((c) => c.legs.map((l) => l.sport || "Fútbol")));
+    // Fomentar diversidad deportiva: si aún no apareció un deporte y el
+    // combo lo trae, tiene prioridad sobre repetir fútbol.
+    const bringsNewSport = [...newSports].some((s) => !currentSports.has(s));
+    if (bringsNewSport) {
+      topCombos.unshift(combo);
+    } else {
+      topCombos.push(combo);
+    }
+    for (const id of ids) legUse.set(id, (legUse.get(id) || 0) + 1);
+    for (const [ev, n] of evCounts) eventUse.set(ev, (eventUse.get(ev) || 0) + n);
+    for (const s of newSports) sportUse.set(s, (sportUse.get(s) || 0) + 1);
+  }
 
   // 6. Guardar en BD
   await saveCombos(topCombos);
@@ -232,12 +262,13 @@ function generateCombo(predictions, numLegs) {
   const distinctMarkets = new Set(predictions.map((p) => p.market)).size;
   const non1x2 = predictions.filter((p) => p.market !== "1X2").length;
   const score =
-    (totalProb * 100) * 0.4 +
-    (totalOdds * 10) * 0.3 +
+    (totalProb * 100) * 0.35 +
+    (totalOdds * 40) * 0.3 +
     avgEdge * 0.2 -
     avgUncertainty * 0.1 +
     distinctMarkets * 4 +
-    non1x2 * 2;
+    non1x2 * 2 +
+    new Set(predictions.map((p) => p.sport || "Fútbol")).size * 3;
 
   // Calcular stake sugerido (Kelly Criterion)
   const kellyStake = calculateKellyStake(totalOdds, totalProb * 100);
@@ -258,6 +289,7 @@ function generateCombo(predictions, numLegs) {
       home_team: p.home_team,
       away_team: p.away_team,
       competition: p.competition,
+      sport: p.sport || "Fútbol",
       scheduled_at: p.scheduled_at,
       market: p.market,
       selection: p.selection,
