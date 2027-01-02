@@ -33,6 +33,7 @@ export default class ErrorBoundary extends React.Component<Props, State> {
   };
 
   handleRetry = () => {
+    console.log("ErrorBoundary: handleRetry called");
     this.setState({ hasError: false, error: null });
   };
 

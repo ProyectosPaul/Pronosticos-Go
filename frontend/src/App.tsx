@@ -1,5 +1,5 @@
 import { BrowserRouter, Routes, Route, NavLink, Navigate, useLocation } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { useEffect, useState, memo } from "react";
 import Home from "./pages/Home";
 import MatchDetail from "./pages/MatchDetail";
 import History from "./pages/History";
@@ -15,6 +15,9 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import NotificationBell from "./components/NotificationBell";
 import BottomNav from "./components/BottomNav";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
+
+// Stable wrapper for Combos to prevent remounting
+const CombosRoute = memo(() => <Combos />);
 
 // ========================================================================
 // COMPONENTES AUXILIARES - Renderizados dentro de AuthProvider
@@ -191,15 +194,6 @@ function AppContent() {
   const { isAuthenticated } = useAuth();
   const location = useLocation();
 
-  // Redirigir login/register si ya autenticado - renderizado condicional en elemento
-  const LoginPage = () => isAuthenticated 
-    ? <Navigate to="/" replace /> 
-    : <Login />;
-    
-  const RegisterPage = () => isAuthenticated 
-    ? <Navigate to="/" replace /> 
-    : <Register />;
-
   return (
     <div className="min-h-screen bg-black text-white selection:bg-neon-green selection:text-black">
       <AppHeader />
@@ -209,8 +203,8 @@ function AppContent() {
         <ErrorBoundary>
           <Routes>
             {/* Auth Routes */}
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/register" element={<RegisterPage />} />
+            <Route path="/login" element={<Login />} />
+            <Route path="/register" element={<Register />} />
 
             {/* Protected Routes */}
             <Route path="/bankroll" element={
@@ -223,7 +217,7 @@ function AppContent() {
             <Route path="/" element={<Home />} />
             <Route path="/partido/:id" element={<MatchDetail />} />
             <Route path="/historial" element={<History />} />
-            <Route path="/combinadas" element={<Combos />} />
+            <Route path="/combinadas" element={<CombosRoute />} />
             <Route path="/fuentes" element={<Sources />} />
             <Route path="/performance" element={<Performance />} />
             <Route path="/dashboard" element={<Dashboard />} />

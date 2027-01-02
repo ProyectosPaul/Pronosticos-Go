@@ -18,7 +18,15 @@ interface PasswordStrength {
 export default function Register() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { register, isLoading: authLoading } = useAuth();
+  const { register, isLoading: authLoading, isAuthenticated } = useAuth();
+
+  // Redirigir si ya está autenticado
+  useEffect(() => {
+    if (isAuthenticated) {
+      const redirect = new URLSearchParams(location.search).get("redirect") || "/bankroll";
+      navigate(redirect, { replace: true });
+    }
+  }, [isAuthenticated, navigate, location.search]);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

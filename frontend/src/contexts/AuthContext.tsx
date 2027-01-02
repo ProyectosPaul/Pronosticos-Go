@@ -3,7 +3,7 @@
  * Manejo de autenticación: login, register, logout, refresh, persistencia
  */
 
-import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from "react";
 import api, { Paginated } from "../services/api";
 
 interface User {
@@ -291,17 +291,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // ========================================================================
-  // VALOR DEL CONTEXTO
+  // VALOR DEL CONTEXTO (memorizado para evitar re-renders innecesarios)
   // ========================================================================
-  const value: AuthContextType = {
-    ...state,
+  // Provide individual stable values instead of spreading state
+  // This prevents re-renders when state changes (isLoading, isRefreshing, etc.)
+  const value = useMemo(() => ({
+    user: state.user,
+    isAuthenticated: state.isAuthenticated,
+    isLoading: state.isLoading,
+    isRefreshing: state.isRefreshing,
+    error: state.error,
     login,
     register,
     logout,
     refresh,
     updateProfile,
     clearError,
-  };
+  }), [
+    state.user,
+    state.isAuthenticated,
+    state.isLoading,
+    state.isRefreshing,
+    state.error,
+    login,
+    register,
+    logout,
+    refresh,
+    updateProfile,
+    clearError,
+  ]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

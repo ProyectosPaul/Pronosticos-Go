@@ -43,20 +43,20 @@ function mount() {
   }
 
   try {
-    ReactDOM.createRoot(container).render(
-      <React.StrictMode>
-        <QueryClientProvider client={queryClient}>
-          <ErrorBoundary>
-            <App />
-          </ErrorBoundary>
-          {ReactQueryDevtools && (
-            <React.Suspense fallback={null}>
-              <ReactQueryDevtools initialIsOpen={false} />
-            </React.Suspense>
-          )}
-        </QueryClientProvider>
-      </React.StrictMode>
+    const rootElement = (
+      <QueryClientProvider client={queryClient}>
+        <ErrorBoundary>
+          <App />
+        </ErrorBoundary>
+        {ReactQueryDevtools && (
+          <React.Suspense fallback={null}>
+            <ReactQueryDevtools initialIsOpen={false} />
+          </React.Suspense>
+        )}
+      </QueryClientProvider>
     );
+
+    ReactDOM.createRoot(container).render(rootElement);
   } catch (err) {
     console.error("[PRONÓSTICOS GO] Error al montar la aplicación:", err);
   }

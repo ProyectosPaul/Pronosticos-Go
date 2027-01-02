@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, memo } from "react";
 import { combosApi } from "../services/api";
 
 interface ComboLeg {
@@ -73,7 +73,8 @@ const statusText: Record<string, string> = {
   lost: "Perdida ✗",
 };
 
-export default function Combos() {
+function Combos() {
+  const instanceId = useRef(Math.random().toString(36).substr(2, 9));
   const [combos, setCombos] = useState<Combo[]>([]);
   const [stats, setStats] = useState<ComboStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -81,22 +82,34 @@ export default function Combos() {
   const [tab, setTab] = useState<"active" | "history">("active");
   const [history, setHistory] = useState<Combo[]>([]);
 
+  console.log(`[Combos:${instanceId.current}] Render, loading:`, loading, "combos:", combos.length, "stats:", stats);
+
   useEffect(() => {
+    console.log(`[Combos:${instanceId.current}] useEffect running`);
     loadData();
+    return () => {
+      console.log(`[Combos:${instanceId.current}] useEffect CLEANUP - unmounting!`);
+    };
   }, []);
 
   const loadData = async () => {
-    setLoading(true);
+    console.log("[Combos] loadData called");
+    // Only show loading if we don't have data yet
+    if (combos.length === 0 && !stats) {
+      setLoading(true);
+    }
     try {
       const [combosRes, statsRes] = await Promise.all([
         combosApi.getActive(),
         combosApi.getStats(),
       ]);
+      console.log("[Combos] API response:", { combosCount: combosRes.combos?.length, stats: statsRes });
       setCombos(combosRes.combos || []);
       setStats(statsRes);
     } catch (error) {
-      console.error("Error loading combos:", error);
+      console.error("[Combos] Error loading combos:", error);
     } finally {
+      console.log("[Combos] Setting loading to false");
       setLoading(false);
     }
   };
@@ -133,6 +146,9 @@ export default function Combos() {
     return (
       <div className="min-h-screen bg-black text-white p-4">
         <div className="max-w-6xl mx-auto">
+          <div className="mb-4 p-3 bg-red-900/30 border border-red-500 rounded text-red-400 text-sm font-mono">
+            DEBUG: loading=true, combos={combos.length}, stats={stats ? 'yes' : 'no'}
+          </div>
           <div className="animate-pulse space-y-6">
             <div className="h-8 bg-white/10 rounded w-64"></div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -150,6 +166,9 @@ export default function Combos() {
       </div>
     );
   }
+
+  // Debug: show state when not loading
+  console.log("[Combos] Rendering content, combos:", combos.length, "stats:", stats);
 
   return (
     <div className="min-h-screen bg-black text-white p-4 pb-20">
@@ -380,3 +399,5 @@ function ComboCard({ combo, rank, showResult }: { combo: Combo; rank?: number; s
     </div>
   );
 }
+
+export default memo(Combos);

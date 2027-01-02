@@ -393,7 +393,7 @@ async function getActiveCombos(limit = 10) {
       justification, risk_level, status, created_at, updated_at
     FROM combos
     WHERE status = 'active'
-      AND created_at::date = CURRENT_DATE
+      AND created_at >= NOW() - INTERVAL '7 days'
     ORDER BY score DESC
     LIMIT $1
   `, [limit]);

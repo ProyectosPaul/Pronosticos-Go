@@ -11,7 +11,15 @@ import { useAuth } from "../contexts/AuthContext";
 export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { login, isLoading: authLoading } = useAuth();
+  const { login, isLoading: authLoading, isAuthenticated } = useAuth();
+
+  // Redirigir si ya está autenticado
+  useEffect(() => {
+    if (isAuthenticated) {
+      const redirect = new URLSearchParams(location.search).get("redirect") || "/";
+      navigate(redirect, { replace: true });
+    }
+  }, [isAuthenticated, navigate, location.search]);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
