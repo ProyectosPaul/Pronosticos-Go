@@ -47,10 +47,38 @@ const LEAGUES = [
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const ESPN_HOSTS = [
+  "https://site.api.espn.com/apis/site/v2/sports",
+  "https://site.web.api.espn.com/apis/site/v2/sports",
+];
+
 async function espnGet(url, timeout = 15000) {
-  const full = url.startsWith("http") ? url : `${ESPN_BASE}/${url.replace(/^\//, "")}`;
-  const res = await axios.get(full, { headers: ESPN_HEADERS, timeout });
-  return res.data;
+  const path = url.startsWith("http") ? url.replace(/^https?:\/\/[^/]+\/apis\/site\/v2\/sports\//, "") : url.replace(/^\//, "");
+  let lastErr = null;
+
+  for (const host of ESPN_HOSTS) {
+    try {
+      const res = await axios.get(`${host}/${path}`, {
+        headers: {
+          ...ESPN_HEADERS,
+          "Accept-Language": "en-US,en;q=0.9",
+          Referer: "https://www.espn.com/",
+        },
+        timeout,
+      });
+      return res.data;
+    } catch (e) {
+      lastErr = e;
+      const status = e.response && e.response.status;
+      if (status && status !== 403 && status !== 429) break; // error real, no reintentar
+    }
+  }
+
+  const status = lastErr.response && lastErr.response.status;
+  const body = lastErr.response && lastErr.response.data
+    ? JSON.stringify(lastErr.response.data).slice(0, 120)
+    : "";
+  throw new Error(`ESPN ${status || lastErr.message} ${body}`);
 }
 
 function yyyymmdd(date) {
