@@ -48,7 +48,8 @@ const LEAGUES = [
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function espnGet(url, timeout = 15000) {
-  const res = await axios.get(url, { headers: ESPN_HEADERS, timeout });
+  const full = url.startsWith("http") ? url : `${ESPN_BASE}/${url.replace(/^\//, "")}`;
+  const res = await axios.get(full, { headers: ESPN_HEADERS, timeout });
   return res.data;
 }
 
