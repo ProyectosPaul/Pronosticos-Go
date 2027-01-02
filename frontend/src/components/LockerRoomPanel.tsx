@@ -3,7 +3,7 @@ import {
   Shield, UserX, AlertTriangle, Newspaper, Users, Target, Clock, TrendingUp,
   Stethoscope, Trophy, Zap, Eye, Heart, Brain, Dumbbell, Flag
 } from "lucide-react";
-import { statsApi } from "../services/api";
+import { statsApi, lockerRoomApi } from "../services/api";
 import { CompactValueBadge } from "./ValueBetBadge";
 
 interface LockerRoomPanelProps {
@@ -123,13 +123,8 @@ export default function LockerRoomPanel({ eventId, homeTeam, awayTeam, className
     const load = async () => {
       try {
         setLoading(true);
-        const res = await fetch(`/api/locker-room/match/${eventId}`);
-        if (res.ok) {
-          const json = await res.json();
-          setData(json);
-        } else {
-          setError("No se pudo cargar la info de camerino");
-        }
+        const json = await lockerRoomApi.match(eventId);
+        setData(json);
       } catch (e) {
         console.error("Error cargando camerino:", e);
         setError("Error de conexión");

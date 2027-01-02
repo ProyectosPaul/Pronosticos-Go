@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { ArrowLeft, Shield, Clock, BarChart3, AlertTriangle, Coins, Users, ShieldAlert, Zap, Target, ExternalLink } from "lucide-react";
-import { eventsApi, oddsApi, statsApi, predictionsApi } from "../services/api";
+import { eventsApi, oddsApi, statsApi, predictionsApi, lockerRoomApi } from "../services/api";
 import { Prediction } from "../services/api";
 import { ConfidenceBadge, ProbabilityChip, EVChip } from "../components/ConfidenceBadge";
 import StatCard from "../components/StatCard";
@@ -78,9 +78,7 @@ export default function MatchDetail() {
         const eventId = pred.event_id;
         const [oddsRes, lockerRes] = await Promise.all([
           oddsApi.byEvent(eventId).catch(() => ({ odds: [] })),
-          fetch(`/api/locker-room/odds-context/${eventId}`)
-            .then((r) => (r.ok ? r.json() : null))
-            .catch(() => null),
+          lockerRoomApi.oddsContext(eventId).catch(() => null),
         ]);
         setOdds(oddsRes.odds);
         setLockerContext(lockerRes);

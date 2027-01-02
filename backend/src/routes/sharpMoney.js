@@ -56,6 +56,15 @@ router.get("/:eventId", async (req, res, next) => {
     const result = await runPythonScript(args);
     
     if (result.error) {
+      // Degradación honesta: sin Python en el entorno devolvemos un estado
+      // "no disponible" en vez de un 500 que rompe la interfaz.
+      if (/ENOENT|Failed to spawn Python|spawn python/i.test(result.error)) {
+        return res.json({
+          available: false,
+          reason: "Sharp money requiere Python, no disponible en este entorno",
+          event: { id: eventId },
+        });
+      }
       return res.status(500).json({ error: result.error });
     }
 

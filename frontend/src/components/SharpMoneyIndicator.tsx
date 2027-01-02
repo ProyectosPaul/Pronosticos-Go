@@ -81,6 +81,7 @@ export default function SharpMoneyIndicator({
   const [data, setData] = useState<SharpMoneyData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const [showTooltip, setShowTooltip] = useState(false);
   const [tooltipContent, setTooltipContent] = useState<React.ReactNode>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
@@ -102,7 +103,13 @@ export default function SharpMoneyIndicator({
         }
         
         const response = await api.get(`/sharp-money/${eventId}`, { params });
-        setData(response.data);
+        if (response.data && response.data.available === false) {
+          // Entorno sin motor sharp money: mostrar estado neutral, no error
+          setUnavailable(true);
+          setData(null);
+        } else {
+          setData(response.data);
+        }
       } catch (err: any) {
         setError(err.response?.data?.error || "Failed to load sharp money data");
         console.error("Sharp money fetch error:", err);
@@ -380,6 +387,17 @@ export default function SharpMoneyIndicator({
         <div className="flex items-center justify-center py-8">
           <Loader2 size={24} className="animate-spin text-neon-green" />
           <p className="ml-3 text-xs text-gray-500 font-mono">Analyzing line movement...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (unavailable) {
+    return (
+      <div className={`card-stat p-6 ${className}`}>
+        <div className="text-center text-gray-500">
+          <AlertTriangle size={24} className="mx-auto mb-2" />
+          <p className="text-xs font-mono">Señales sharp no disponibles en este entorno</p>
         </div>
       </div>
     );
