@@ -87,22 +87,44 @@ async function generateDailyCombos() {
     if (list.length >= 3) break;
   }
 
-  const eventIds = Object.keys(byEvent);
-  console.log(`[COMBO] ${eventIds.length} eventos únicos con patas ≥${COMBO_CONFIG.MIN_PROB_PER_LEG}%`);
+  const eventIdsRaw = Object.keys(byEvent);
+
+  // Intercalar deportes en el orden de eventos: así las ventanas de
+  // exploración (top 30/22/14/11) incluyen NBA, Hockey y fútbol, y no
+  // solo los eventos de fútbol con mayor probabilidad.
+  const bySportIds = {};
+  for (const id of eventIdsRaw) {
+    const sp = byEvent[id][0].sport || "Fútbol";
+    (bySportIds[sp] = bySportIds[sp] || []).push(id);
+  }
+  const sportLists = Object.values(bySportIds);
+  const eventIds = [];
+  let addedAny = true;
+  while (addedAny) {
+    addedAny = false;
+    for (const list of sportLists) {
+      if (list.length) {
+        eventIds.push(list.shift());
+        addedAny = true;
+      }
+    }
+  }
+  console.log(`[COMBO] ${eventIds.length} eventos únicos con patas ≥${COMBO_CONFIG.MIN_PROB_PER_LEG}% (${Object.entries(bySportIds).map(([s, l]) => `${s}:${eventIdsRaw.filter((id) => (byEvent[id][0].sport || "Fútbol") === s).length}`).join(", ")})`);
 
   // 3. Generar combinaciones (2-4 legs) explorando las candidatas de cada evento
   const combos = [];
   const seen = new Set();
-  const MAX_EVAL = 120000;
+  const MAX_EVAL = 600000;
+  const MAX_COMBOS = 3000;
   let evaluated = 0;
 
   const tryTuple = (eventIdxs) => {
-    if (evaluated > MAX_EVAL || combos.length > 400) return;
+    if (evaluated > MAX_EVAL || combos.length > MAX_COMBOS) return;
     const lists = eventIdxs.map((i) => byEvent[eventIds[i]]);
     const picks = new Array(eventIdxs.length).fill(0);
 
     const recurse = (depth) => {
-      if (evaluated > MAX_EVAL || combos.length > 400) return;
+      if (evaluated > MAX_EVAL || combos.length > MAX_COMBOS) return;
       if (depth === eventIdxs.length) {
         evaluated++;
         const legs = picks.map((ci, k) => lists[k][ci]);
