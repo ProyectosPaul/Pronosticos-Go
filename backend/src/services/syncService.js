@@ -16,6 +16,7 @@ const axios = require("axios");
 const { query } = require("../config/database");
 const { notifyOddsUpdate, evaluateAndEmitValueBetAlert } = require("./websocketService");
 const { sendValueBetAlertToUsers } = require("./telegramBot");
+const otherSportsService = require("./otherSportsService");
 
 // ============================================================================
 // CONFIGURACIÓN DESDE VARIABLES DE ENTORNO
@@ -1548,6 +1549,16 @@ function startScheduledJobs() {
     }
   });
 
+  // Cada 2 horas: otros deportes (NBA/NHL) vía API pública de ESPN (gratis)
+  cron.schedule("25 */2 * * *", async () => {
+    try {
+      const result = await otherSportsService.syncOtherSports();
+      if (result.events > 0) console.log("[CRON] Otros deportes:", result);
+    } catch (e) {
+      console.error("[CRON] Error otros deportes:", e.message);
+    }
+  });
+
   console.log("[CRON] ✅ Todos los jobs programados iniciados");
   console.log("[CRON] - Cuotas BET593 (The Odds API): cada 30 min");
   console.log("[CRON] - Odds + Forecasts BSD: cada 15 min (SIN LÍMITE)");
@@ -1559,6 +1570,7 @@ function startScheduledJobs() {
   console.log("[CRON] - Resultados: diario 03:00");
   console.log("[CRON] - Stats partido (esquinas/tarjetas): cada 30 min");
   console.log("[CRON] - Disciplina de equipos: diario 05:10");
+  console.log("[CRON] - Otros deportes (NBA/NHL vía ESPN): cada 2 horas");
 }
 
 // ============================================================================
@@ -1875,6 +1887,7 @@ module.exports = {
   updateFinishedResults,
   syncEventStatsFromBSD,
   syncTeamDiscipline,
+  syncOtherSports: otherSportsService.syncOtherSports,
   evaluateValueBetsForRecentEvents,
   // Utilidades para testing manual
   _test: {

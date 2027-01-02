@@ -163,6 +163,22 @@ function resolveWinner(pred) {
       if (line === null) return null;
       return sel.startsWith("over") ? Number(total) > line : Number(total) < line;
     }
+    case "moneyline": {
+      // Deportes sin empate (NBA/NHL): gana quien marque más
+      if (!hasScore) return null;
+      if (sel === "home") return home > away;
+      if (sel === "away") return away > home;
+      return null;
+    }
+    case "total_points":
+    case "total_goals": {
+      // Totales de otros deportes: la línea viaja en la selección (over_217_5)
+      if (!hasScore) return null;
+      const total = home + away;
+      const line = lineOf(sel);
+      if (line === null) return null;
+      return sel.startsWith("over") ? total > line : total < line;
+    }
     default:
       break;
   }

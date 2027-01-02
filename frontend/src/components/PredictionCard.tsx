@@ -4,6 +4,7 @@ import { ChevronRight, Clock, Trophy, Shield, Coin, DollarSign } from "lucide-re
 import { Prediction } from "../services/api";
 import { ConfidenceBadge, ProbabilityChip, EVChip } from "./ConfidenceBadge";
 import { formatEcuador } from "../utils/date";
+import { marketLabel, selectionLabel } from "../utils/markets";
 
 interface PredictionCardProps {
   prediction: Prediction;
@@ -62,8 +63,8 @@ export default function PredictionCard({ prediction }: PredictionCardProps) {
         <div className="flex flex-col items-end gap-2 md:items-start md:text-left">
           <div className="flex items-center gap-1.5 mb-1">
             <span className="text-[10px] font-bold text-gray-500 uppercase">Selección</span>
-            <span className="text-xs font-mono text-white">{p.market}</span>
-            <span className="text-xs font-mono text-gray-400">{p.selection}</span>
+            <span className="text-xs font-mono text-white">{marketLabel(p.market)}</span>
+            <span className="text-xs font-mono text-gray-400">{selectionLabel(p.selection, p.market)}</span>
           </div>
           <div className="flex items-center gap-1.5 mb-1">
             <span className="text-[10px] font-bold text-gray-500 uppercase">Probabilidad</span>

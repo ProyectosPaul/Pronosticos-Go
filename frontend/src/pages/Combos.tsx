@@ -55,6 +55,9 @@ const marketNames: Record<string, string> = {
   over_3_5: "Total goles",
   total_corners: "Córners",
   cards: "Tarjetas",
+  moneyline: "Ganador",
+  total_points: "Total de puntos",
+  total_goals: "Total de goles",
 };
 
 const marketIcons: Record<string, string> = {
@@ -64,6 +67,9 @@ const marketIcons: Record<string, string> = {
   btts: "🥅",
   total_corners: "🚩",
   cards: "🟨",
+  moneyline: "🏀",
+  total_points: "🏀",
+  total_goals: "🏒",
 };
 
 const selectionText: Record<string, string> = {
@@ -94,6 +100,14 @@ function legLabel(leg: { market: string; selection: string }): string {
     const l = parseLine(selection);
     if (l) {
       const noun = market === "cards" ? "tarjetas amarillas" : "tiros de esquina";
+      return l.side === "over" ? `Más de ${l.line} ${noun}` : `Menos de ${l.line} ${noun}`;
+    }
+  }
+
+  if (market === "total_points" || market === "total_goals") {
+    const l = parseLine(selection);
+    if (l) {
+      const noun = market === "total_points" ? "puntos" : "goles";
       return l.side === "over" ? `Más de ${l.line} ${noun}` : `Menos de ${l.line} ${noun}`;
     }
   }

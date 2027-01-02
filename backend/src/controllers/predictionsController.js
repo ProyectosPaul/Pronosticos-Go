@@ -1,6 +1,7 @@
 const { query } = require("../config/database");
 const { v4: uuidv4 } = require("uuid");
 const eloService = require("../services/eloService");
+const otherSportsService = require("../services/otherSportsService");
 
 // Umbral obligatorio (regla innegociable #5)
 const MIN_PROBABILITY_THRESHOLD = parseFloat(
@@ -516,9 +517,9 @@ const generatePredictions = async (req, res, next) => {
         let impliedProb = null;
 
         if (selectedOdds.length === 0) {
-          // Mercado modelado sin cotización en las fuentes (tarjetas):
-          // se publica con la cuota justa derivada del modelo, de forma explícita.
-          if (modelResult.market !== "cards") {
+          // Mercado modelado sin cotización en las fuentes (tarjetas y
+          // líneas alternativas de otros deportes): cuota justa del modelo.
+          if (!modelResult.modelOnly) {
             discarded.push({
               event_id: ev.id,
               home_team: ev.home_team,
@@ -668,6 +669,12 @@ async function runPredictionModels(event, odds, discipline) {
     const r = odds.find((o) => o.market === m && o.selection === s);
     return r ? parseFloat(r.decimal_odds) : null;
   };
+
+  // ---- Deportes sin empate (NBA / NHL): motor propio ----
+  if (!has("1X2", "home") && has("moneyline", "home")) {
+    const cfg = otherSportsService.configForOdds(odds);
+    if (cfg) return otherSportsService.runOtherSportModels(event, odds, cfg);
+  }
 
   // Mínimo de cuota: evita patas trivialísimas (1.01) que no aportan a la
   // combinada, manteniendo el filtro de probabilidad real.
@@ -828,6 +835,7 @@ async function runPredictionModels(event, odds, discipline) {
         selection: c.selection,
         prob: parseFloat(c.prob.toFixed(2)),
         note: c.note,
+        modelOnly: true,
       });
     }
   }
@@ -864,6 +872,7 @@ async function runPredictionModels(event, odds, discipline) {
       estimated_probability: parseFloat(best.prob.toFixed(2)),
       uncertainty: baseUncertainty,
       note: best.note,
+      modelOnly: !!best.modelOnly,
       justification,
       model_results: {
         elo: { home: eloHome, draw: eloDraw, away: eloAway },
@@ -1064,9 +1073,9 @@ function generarJustificacion(best, models, odds) {
   const bet593 = odds.find((o) => o.is_bet593);
   if (bet593) {
     lines.push(`Cuota BET593 disponible: ${bet593.decimal_odds}.`);
-  } else if (best.market === "cards") {
+  } else if (best.modelOnly) {
     lines.push(
-      "Las fuentes autorizadas no publican mercado de tarjetas: se muestra la cuota justa derivada del modelo (1 / probabilidad)."
+      "Las fuentes autorizadas no publican este mercado: se muestra la cuota justa derivada del modelo (1 / probabilidad)."
     );
   } else {
     lines.push(`Cuota BET593 no disponible para este mercado; se muestra referencia de otras casas autorizadas.`);
@@ -1086,6 +1095,9 @@ const MARKET_LABELS = {
   over_3_5: "Total de goles (3.5)",
   total_corners: "Tiros de esquina",
   cards: "Tarjetas amarillas",
+  moneyline: "Ganador (sin empate)",
+  total_points: "Total de puntos",
+  total_goals: "Total de goles",
 };
 
 function getMarketLabel(market) {
@@ -1094,12 +1106,28 @@ function getMarketLabel(market) {
 
 function getSelectionLabel(selection, market) {
   const cornerLine = /^under_([0-9]+(?:_[0-9]+)?)$/.exec(selection);
-  if (market === "total_corners" && cornerLine) {
-    return `Menos de ${cornerLine[1].replace("_", ".")} córners`;
+  if (["total_corners", "cards", "total_points", "total_goals"].includes(market) && cornerLine) {
+    const noun =
+      market === "total_corners"
+        ? "córners"
+        : market === "cards"
+        ? "tarjetas"
+        : market === "total_points"
+        ? "puntos"
+        : "goles";
+    return `Menos de ${cornerLine[1].replace("_", ".")} ${noun}`;
   }
   const cornerOver = /^over_([0-9]+(?:_[0-9]+)?)$/.exec(selection);
-  if (market === "total_corners" && cornerOver) {
-    return `Más de ${cornerOver[1].replace("_", ".")} córners`;
+  if (["total_corners", "cards", "total_points", "total_goals"].includes(market) && cornerOver) {
+    const noun =
+      market === "total_corners"
+        ? "córners"
+        : market === "cards"
+        ? "tarjetas"
+        : market === "total_points"
+        ? "puntos"
+        : "goles";
+    return `Más de ${cornerOver[1].replace("_", ".")} ${noun}`;
   }
   if (market === "cards") {
     const m = /^(over|under)_([0-9]+(?:_[0-9]+)?)$/.exec(selection);

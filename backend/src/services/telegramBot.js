@@ -355,6 +355,9 @@ function formatMarketName(market) {
     "draw_no_bet": "Sin empate",
     "total_corners": "Córners",
     "cards": "Tarjetas",
+    "moneyline": "Ganador",
+    "total_points": "Total de puntos",
+    "total_goals": "Total de goles",
   };
   return map[market] || market;
 }

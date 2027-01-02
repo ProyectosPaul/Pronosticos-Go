@@ -321,6 +321,7 @@ router.post("/trigger-sync/:jobName", async (req, res, next) => {
     "sync_stats": syncService.updateParticipantStats,
     "sync_event_stats": syncService.syncEventStatsFromBSD,
     "sync_discipline": () => syncService.syncTeamDiscipline(40),
+    "sync_other_sports": syncService.syncOtherSports,
   };
 
   const jobFn = jobMap[jobName];

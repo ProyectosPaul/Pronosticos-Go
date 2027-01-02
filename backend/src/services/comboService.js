@@ -404,6 +404,18 @@ function getSelectionText(selection, market) {
     return selection === "over" ? `Más de ${line} goles` : `Menos de ${line} goles`;
   }
 
+  // Otros deportes (NBA/NHL): totales con línea en la selección
+  if (["total_points", "total_goals"].includes(market)) {
+    const m = /^(over|under)_([0-9]+(?:_[0-9]+)?)$/.exec(selection);
+    if (m) {
+      const line = m[2].replace("_", ".");
+      const noun = market === "total_points" ? "puntos" : "goles";
+      return m[1] === "over"
+        ? `Más de ${line} ${noun}`
+        : `Menos de ${line} ${noun}`;
+    }
+  }
+
   const map = {
     "home": "Gana local",
     "away": "Gana visitante",
@@ -432,6 +444,9 @@ const MARKET_NAMES = {
   over_3_5: "Total goles",
   total_corners: "Tiros de esquina",
   cards: "Tarjetas",
+  moneyline: "Ganador",
+  total_points: "Total de puntos",
+  total_goals: "Total de goles",
 };
 
 // ============================================================================
@@ -664,6 +679,23 @@ async function checkSelectionWon(leg, event) {
       return leg.selection.startsWith("over")
         ? Number(total) > line
         : Number(total) < line;
+    }
+    case "moneyline": {
+      // Deportes sin empate (NBA/NHL)
+      if (!hasScore) return null;
+      if (leg.selection === "home") return Number(h) > Number(a);
+      if (leg.selection === "away") return Number(a) > Number(h);
+      return null;
+    }
+    case "total_points":
+    case "total_goals": {
+      // Línea codificada en la selección (over_217_5 / under_221_5)
+      if (!hasScore) return null;
+      const line = lineOf(leg.selection);
+      if (line === null) return null;
+      return leg.selection.startsWith("over")
+        ? goals > line
+        : goals < line;
     }
     default:
       return null;
