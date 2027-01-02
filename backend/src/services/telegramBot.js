@@ -286,9 +286,11 @@ async function registerUser(user) {
 async function getActiveValueBets(limit = 10) {
   try {
     const res = await query(
-      `SELECT vba.*, e.home_team, e.away_team, e.scheduled_at, c.name as competition
+      `SELECT vba.*, hp.name as home_team, ap.name as away_team, e.scheduled_at, c.name as competition
        FROM value_bet_alerts vba
        JOIN events e ON e.id = vba.event_id
+       JOIN participants hp ON hp.id = e.home_participant_id
+       JOIN participants ap ON ap.id = e.away_participant_id
        JOIN competitions c ON c.id = e.competition_id
        WHERE vba.created_at > NOW() - INTERVAL '24 hours'
        ORDER BY vba.expected_value DESC, vba.created_at DESC

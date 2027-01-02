@@ -111,10 +111,12 @@ router.get("/", requireAuth, async (req, res) => {
     const betsResult = await query(
       `SELECT
          ub.*,
-         e.home_team, e.away_team, e.scheduled_at, e.competition_id,
+         hp.name as home_team, ap.name as away_team, e.scheduled_at, e.competition_id,
          c.name as competition_name
        FROM user_bets ub
        LEFT JOIN events e ON e.id = ub.event_id
+       LEFT JOIN participants hp ON hp.id = e.home_participant_id
+       LEFT JOIN participants ap ON ap.id = e.away_participant_id
        LEFT JOIN competitions c ON c.id = e.competition_id
        ${whereClause}
        ORDER BY ub.placed_at DESC
@@ -488,7 +490,7 @@ router.get("/export", requireAuth, async (req, res) => {
       `SELECT
          ub.placed_at as fecha,
          ub.settled_at as fecha_liquidacion,
-         e.home_team || ' vs ' || e.away_team as evento,
+         hp.name || ' vs ' || ap.name as evento,
          c.name as competicion,
          ub.market,
          ub.selection,
@@ -503,6 +505,8 @@ router.get("/export", requireAuth, async (req, res) => {
          ub.notes as notas
        FROM user_bets ub
        LEFT JOIN events e ON e.id = ub.event_id
+       LEFT JOIN participants hp ON hp.id = e.home_participant_id
+       LEFT JOIN participants ap ON ap.id = e.away_participant_id
        LEFT JOIN competitions c ON c.id = e.competition_id
        WHERE ub.user_id = $1
          AND ub.placed_at >= $2

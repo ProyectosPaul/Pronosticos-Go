@@ -144,9 +144,9 @@ const validateGeneratePredictions = validateBody(
 );
 
 // Validaciones de participantes
-const validateParticipantId = validateParams({
-  participantId: uuidSchema,
-});
+const validateParticipantId = validateParams(
+  Joi.object({ participantId: uuidSchema })
+);
 
 module.exports = {
   validateBody,

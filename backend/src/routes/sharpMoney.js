@@ -24,7 +24,11 @@ router.get("/:eventId", async (req, res, next) => {
 
     // Verify event exists
     const eventResult = await query(
-      "SELECT id, home_team, away_team, scheduled_at FROM events WHERE id = $1",
+      `SELECT e.id, hp.name AS home_team, ap.name AS away_team, e.scheduled_at
+       FROM events e
+       JOIN participants hp ON hp.id = e.home_participant_id
+       JOIN participants ap ON ap.id = e.away_participant_id
+       WHERE e.id = $1`,
       [eventId]
     );
     
@@ -80,8 +84,10 @@ router.get("/today", async (req, res, next) => {
 
     // Get today's events
     let sql = `
-      SELECT e.id, e.home_team, e.away_team, e.scheduled_at, s.name as sport, c.name as competition
+      SELECT e.id, hp.name as home_team, ap.name as away_team, e.scheduled_at, s.name as sport, c.name as competition
       FROM events e
+      JOIN participants hp ON hp.id = e.home_participant_id
+      JOIN participants ap ON ap.id = e.away_participant_id
       JOIN sports s ON s.id = e.sport_id
       JOIN competitions c ON c.id = e.competition_id
       WHERE e.scheduled_at >= CURRENT_DATE 
