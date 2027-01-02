@@ -671,7 +671,7 @@ async function runPredictionModels(event, odds, discipline) {
 
   // Mínimo de cuota: evita patas trivialísimas (1.01) que no aportan a la
   // combinada, manteniendo el filtro de probabilidad real.
-  const MIN_ODDS_PER_LEG = 1.05;
+  const MIN_ODDS_PER_LEG = 1.03;
 
   // 1X2 odds de BET593 o referencia
   const homeOdd = odds.find((o) => o.market === "1X2" && o.selection === "home");
@@ -753,12 +753,30 @@ async function runPredictionModels(event, odds, discipline) {
   // --- Totales de goles ---
   const xgH = Number(fc.xg_home);
   const xgA = Number(fc.xg_away);
-  const lambda = isFinite(xgH) && isFinite(xgA) && xgH + xgA > 0 ? xgH + xgA : null;
+  let lambda = isFinite(xgH) && isFinite(xgA) && xgH + xgA > 0 ? xgH + xgA : null;
+  let lambdaSource = lambda ? "xG del forecast BSD" : null;
+
+  // Fallback: invertir la probabilidad implícita de over 2.5 para estimar
+  // la media de goles del partido y así poder evaluar líneas bajas (0.5/1.5)
+  if (!lambda) {
+    const over25 = odds.find((o) => o.market === "over_2_5" && o.selection === "over");
+    if (over25) {
+      const pOverRaw = 1 / parseFloat(over25.decimal_odds);
+      const under25 = odds.find((o) => o.market === "over_2_5" && o.selection === "under");
+      const sum = pOverRaw + (under25 ? 1 / parseFloat(under25.decimal_odds) : 0);
+      const pOverNorm = sum > 0 ? pOverRaw / sum : pOverRaw;
+      const est = lambdaFromOverProbability(pOverNorm, 2);
+      if (est && est > 0.2) {
+        lambda = est;
+        lambdaSource = `invertido del mercado over 2.5 (λ≈${est.toFixed(2)})`;
+      }
+    }
+  }
 
   if (lambda) {
     // P(goles >= 1) = 1 - e^-λ  → típicamente >90%
-    consider("over_0_5", "over", (1 - Math.exp(-lambda)) * 100, `xG total ${lambda.toFixed(2)}`);
-    consider("over_0_5", "under", Math.exp(-lambda) * 100, `xG total ${lambda.toFixed(2)}`);
+    consider("over_0_5", "over", (1 - Math.exp(-lambda)) * 100, lambdaSource);
+    consider("over_0_5", "under", Math.exp(-lambda) * 100, lambdaSource);
   }
 
   const totalLines = { over_1_5: 1, over_2_5: 2, over_3_5: 3 };
@@ -769,8 +787,8 @@ async function runPredictionModels(event, odds, discipline) {
       consider(market, "under", 100 - fcProb, "forecast BSD (modelo independiente)");
     } else if (lambda) {
       const pOver = (1 - poissonCdf(n, lambda)) * 100;
-      consider(market, "over", pOver, `xG Poisson (λ=${lambda.toFixed(2)})`);
-      consider(market, "under", 100 - pOver, `xG Poisson (λ=${lambda.toFixed(2)})`);
+      consider(market, "over", pOver, `Poisson de goles — ${lambdaSource}`);
+      consider(market, "under", 100 - pOver, `Poisson de goles — ${lambdaSource}`);
     }
   }
 
@@ -873,6 +891,24 @@ function poissonCdf(k, lambda) {
     sum += term;
   }
   return Math.min(1, Math.max(0, sum));
+}
+
+/**
+ * Estima la media de goles λ a partir de la probabilidad de "más de `line`".
+ * Permite evaluar líneas bajas (0.5 / 1.5) cuando no hay xG disponibles.
+ */
+function lambdaFromOverProbability(pOver, line) {
+  if (!(pOver > 0) || !(pOver < 1)) return null;
+  const k = Math.floor(line);
+  let lo = 0.01;
+  let hi = 8;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    const p = 1 - poissonCdf(k, mid);
+    if (p < pOver) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
 }
 
 /**
@@ -993,15 +1029,16 @@ function normalizedImplied(market, selection, bestOdd, odds) {
 }
 
 function marketGroupSelections(market, selection) {
-  if (market === "total_corners") {
-    const m = /^(over|under)_(.+)$/.exec(selection);
-    if (m) return [`over_${m[2]}`, `under_${m[2]}`];
-    return [selection];
-  }
+  // Selecciones que codifican la línea en la propia selección
+  // (total_corners/under_11_5, tarjetas/over_7_5, totales alternativos...)
+  const lineSel = /^(over|under)_(.+)$/.exec(selection);
+  if (lineSel) return [`over_${lineSel[2]}`, `under_${lineSel[2]}`];
+
   const MAP = {
     "1X2": ["home", "draw", "away"],
     double_chance: ["home_draw", "draw_away", "home_away"],
     draw_no_bet: ["home", "away"],
+    moneyline: ["home", "away"],
     btts: ["yes", "no"],
     over_0_5: ["over", "under"],
     over_1_5: ["over", "under"],

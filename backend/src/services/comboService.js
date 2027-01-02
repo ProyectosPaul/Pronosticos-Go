@@ -8,10 +8,10 @@ const { query } = require("../config/database");
 // Configuración del motor
 const COMBO_CONFIG = {
   MIN_PROB_PER_LEG: 90,        // Probabilidad mínima por selección (>90% por requisito)
-  MIN_COMBO_ODDS: 1.2,         // Cuota mínima de la combinada (coherente con patas >90%)
+  MIN_COMBO_ODDS: 1.15,        // Cuota mínima de la combinada (coherente con patas >90%)
   MAX_COMBO_ODDS: 6.0,         // Cuota máxima de la combinada (menos riesgo)
   MIN_LEGS: 2,                 // Mínimo de partidos
-  MAX_LEGS: 4,                 // Máximo de partidos
+  MAX_LEGS: 5,                 // Máximo de partidos
   MIN_EDGE: -0.02,             // Tolerancia mínima de valor (los modelos pueden quedar
                                // 2 puntos por debajo del mercado sin perder valor)
   MIN_MARKETS_PER_COMBO: 2,    // Mercados distintos obligatorios por combinada
@@ -144,6 +144,21 @@ async function generateDailyCombos() {
         for (let k = j + 1; k < limit(14); k++) {
           for (let l = k + 1; l < limit(14); l++) {
             tryTuple([i, j, k, l]);
+          }
+        }
+      }
+    }
+  }
+
+  // Combinaciones de 5 (más patas = más cuota, manteniendo patas >90%)
+  if (eventIds.length >= 7) {
+    for (let i = 0; i < limit(11); i++) {
+      for (let j = i + 1; j < limit(11); j++) {
+        for (let k = j + 1; k < limit(11); k++) {
+          for (let l = k + 1; l < limit(11); l++) {
+            for (let m = l + 1; m < limit(11); m++) {
+              tryTuple([i, j, k, l, m]);
+            }
           }
         }
       }

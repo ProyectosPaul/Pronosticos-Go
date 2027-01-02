@@ -399,9 +399,9 @@ async function syncOddsAndForecastsFromBSD() {
 
   const headers = { "Authorization": `Token ${BSD_API_KEY}` };
 
-  // Obtener eventos programados próximos 3 días desde BSD
+  // Obtener eventos programados próximos 7 días desde BSD
   const dateFrom = new Date().toISOString().split("T")[0];
-  const dateTo = new Date(Date.now() + 3 * 86400000).toISOString().split("T")[0];
+  const dateTo = new Date(Date.now() + 7 * 86400000).toISOString().split("T")[0];
 
   let bsdEvents = [];
   try {
